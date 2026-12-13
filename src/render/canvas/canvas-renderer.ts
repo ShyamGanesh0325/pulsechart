@@ -1,15 +1,35 @@
 // Canvas2D renderer: paints BaseScene and OverlayScene onto base and overlay canvases.
 
-import type { BaseScene, OverlayScene, RangeView, ThemeMode } from '../../core/scene';
+import type { BaseScene, OverlayScene, ThemeMode } from '../../core/scene';
 
-export interface RangeHitTarget {
+export interface RangeEdgeTarget {
   id: number;
   leftHandleX: number;
   rightHandleX: number;
   plotY: number;
   plotH: number;
-  pinRect: { x: number; y: number; w: number; h: number };
-  closeRect: { x: number; y: number; w: number; h: number };
+}
+
+/** Hit-test range edge handles in CSS pixels with ±tolerance px (default 8px). */
+export function hitTestRangeEdge(
+  targets: readonly RangeEdgeTarget[],
+  cssX: number,
+  cssY: number,
+  tolerance = 8,
+): { id: number; edge: 'left' | 'right' } | null {
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const t = targets[i];
+    if (cssY < t.plotY || cssY > t.plotY + t.plotH) continue;
+    const dLeft = Math.abs(cssX - t.leftHandleX);
+    const dRight = Math.abs(cssX - t.rightHandleX);
+    if (dLeft <= tolerance && dLeft <= dRight) {
+      return { id: t.id, edge: 'left' };
+    }
+    if (dRight <= tolerance) {
+      return { id: t.id, edge: 'right' };
+    }
+  }
+  return null;
 }
 import { Provenance } from '../../core/types';
 
@@ -106,7 +126,7 @@ export class CanvasRenderer {
   #overlayCtx: CanvasRenderingContext2D;
   #dpr = 1;
   #hatchPatterns = new Map<ThemeMode, CanvasPattern | null>();
-  #rangeHitTargets: RangeHitTarget[] = [];
+  #rangeEdgeTargets: RangeEdgeTarget[] = [];
 
   constructor(baseCanvas: HTMLCanvasElement, overlayCanvas: HTMLCanvasElement) {
     this.#baseCanvas = baseCanvas;
@@ -125,8 +145,8 @@ export class CanvasRenderer {
     return this.#baseCtx.measureText(text).width;
   };
 
-  getRangeHitTargets(): RangeHitTarget[] {
-    return this.#rangeHitTargets;
+  getRangeEdgeTargets(): RangeEdgeTarget[] {
+    return this.#rangeEdgeTargets;
   }
 
   setSize(cssWidth: number, cssHeight: number, dpr: number): void {
@@ -461,30 +481,33 @@ export class CanvasRenderer {
     ctx.clearRect(0, 0, scene.width, scene.height);
     ctx.font = FONT;
 
-    // 1. Ranges (translucent band + edge handles + compact stats card)
-    this.#rangeHitTargets = [];
+    // 1. Ranges (translucent band + visible grip handles in CSS px)
+    this.#rangeEdgeTargets = [];
     if (scene.ranges.length > 0) {
       for (let i = 0; i < scene.ranges.length; i++) {
         const r = scene.ranges[i];
         const x0 = Math.max(plot.x, Math.min(r.x0, r.x1));
         const x1 = Math.min(plot.x + plot.w, Math.max(r.x0, r.x1));
         const rw = x1 - x0;
-        if (rw <= 0) continue;
+        if (rw > 0) {
+          ctx.fillStyle = palette.rangeBg;
+          ctx.fillRect(x0, plot.y, rw, plot.h);
+          ctx.strokeStyle = palette.rangeBorder;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(snapHalf(x0), snapHalf(plot.y), rw, plot.h);
+        }
 
-        ctx.fillStyle = palette.rangeBg;
-        ctx.fillRect(x0, plot.y, rw, plot.h);
-        ctx.strokeStyle = palette.rangeBorder;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(snapHalf(x0), snapHalf(plot.y), rw, plot.h);
+        // Visible grip pills at both edges (with 2 short vertical lines)
+        this.#drawGripPill(ctx, x0, plot.y + plot.h * 0.5, palette);
+        this.#drawGripPill(ctx, x1, plot.y + plot.h * 0.5, palette);
 
-        // Edge handles (vertical grip pills on x0 and x1)
-        const handleY = plot.y + plot.h * 0.5 - 14;
-        ctx.fillStyle = palette.rangeBorder;
-        ctx.fillRect(x0 - 2, handleY, 4, 28);
-        ctx.fillRect(x1 - 2, handleY, 4, 28);
-
-        const hit = this.#drawRangeCard(ctx, r, x0, x1, scene.width, plot, palette, i);
-        this.#rangeHitTargets.push(hit);
+        this.#rangeEdgeTargets.push({
+          id: r.id,
+          leftHandleX: x0,
+          rightHandleX: x1,
+          plotY: plot.y,
+          plotH: plot.h,
+        });
       }
     }
 
@@ -574,98 +597,36 @@ export class CanvasRenderer {
     return pattern;
   }
 
-  #drawRangeCard(
+  #drawGripPill(
     ctx: CanvasRenderingContext2D,
-    r: RangeView,
-    x0: number,
-    x1: number,
-    canvasWidth: number,
-    plot: { x: number; y: number; w: number; h: number },
+    cx: number,
+    cy: number,
     palette: ThemePalette,
-    index: number,
-  ): RangeHitTarget {
-    const cardW = 212;
-    const cardH = 98;
-    const dockBottom = canvasWidth < 520;
-
-    let cardX: number;
-    let cardY: number;
-    if (dockBottom) {
-      cardX = clamp(x0, plot.x + 6, plot.x + plot.w - cardW - 6);
-      cardY = plot.y + plot.h - cardH - 8;
-    } else {
-      // Anchor right of band, flip left if it would overflow plot right
-      cardX = x1 + 8 + cardW <= plot.x + plot.w ? x1 + 8 : Math.max(plot.x + 6, x0 - cardW - 8);
-      cardY = clamp(plot.y + 34 + index * 104, plot.y + 34, plot.y + plot.h - cardH - 6);
-    }
-
+  ): void {
+    const w = 8;
+    const h = 32;
+    const x = cx - w * 0.5;
+    const y = cy - h * 0.5;
     ctx.fillStyle = palette.legendBg;
-    ctx.fillRect(cardX, cardY, cardW, cardH);
     ctx.strokeStyle = palette.rangeBorder;
     ctx.lineWidth = 1;
-    ctx.strokeRect(snapHalf(cardX), snapHalf(cardY), cardW, cardH);
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, w, h, 4);
+    } else {
+      ctx.rect(x, y, w, h);
+    }
+    ctx.fill();
+    ctx.stroke();
 
-    // Header: delta + Pin + Close
-    const sign = r.deltaAbs >= 0 ? '+' : '';
-    ctx.fillStyle = r.deltaAbs >= 0 ? palette.up : palette.down;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(
-      `${sign}${r.deltaAbs.toFixed(2)} (${sign}${r.deltaPct.toFixed(2)}%)`,
-      cardX + 8,
-      cardY + 7,
-    );
-
-    const pinRect = { x: cardX + cardW - 44, y: cardY + 5, w: 20, h: 16 };
-    const closeRect = { x: cardX + cardW - 22, y: cardY + 5, w: 16, h: 16 };
-
-    ctx.fillStyle = r.pinned ? palette.lastPriceBg : palette.axisBorder;
-    ctx.fillRect(pinRect.x, pinRect.y, pinRect.w, pinRect.h);
-    ctx.fillStyle = palette.legendText;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(r.pinned ? '★' : '☆', pinRect.x + pinRect.w * 0.5, pinRect.y + pinRect.h * 0.5);
-
-    ctx.fillStyle = palette.axisBorder;
-    ctx.fillRect(closeRect.x, closeRect.y, closeRect.w, closeRect.h);
-    ctx.fillStyle = palette.legendText;
-    ctx.fillText('×', closeRect.x + closeRect.w * 0.5, closeRect.y + closeRect.h * 0.5);
-
-    // Body rows
-    ctx.fillStyle = palette.legendText;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(
-      `H ${r.high.toFixed(2)}  L ${r.low.toFixed(2)}`,
-      cardX + 8,
-      cardY + 26,
-    );
-    ctx.fillText(
-      `DD -${r.maxDrawdownPct.toFixed(2)}%  RU +${r.maxRunupPct.toFixed(2)}%`,
-      cardX + 8,
-      cardY + 41,
-    );
-    ctx.fillText(
-      `Vol ${(r.volatilityTf * 100).toFixed(2)}%  VWAP ${r.vwap.toFixed(2)}`,
-      cardX + 8,
-      cardY + 56,
-    );
-    ctx.fillStyle = palette.axisText;
-    ctx.fillText(
-      `${r.bars} bars · ${r.gaps}g ${r.revisedBars}r ${r.backfilledBars}b`,
-      cardX + 8,
-      cardY + 72,
-    );
-
-    return {
-      id: r.id,
-      leftHandleX: x0,
-      rightHandleX: x1,
-      plotY: plot.y,
-      plotH: plot.h,
-      pinRect,
-      closeRect,
-    };
+    // 2 short grip lines inside pill
+    ctx.strokeStyle = palette.rangeBorder;
+    ctx.beginPath();
+    ctx.moveTo(snapHalf(cx - 1.5), cy - 7);
+    ctx.lineTo(snapHalf(cx - 1.5), cy + 7);
+    ctx.moveTo(snapHalf(cx + 1.5), cy - 7);
+    ctx.lineTo(snapHalf(cx + 1.5), cy + 7);
+    ctx.stroke();
   }
 }
 

@@ -156,12 +156,13 @@ describe('Core edge-case audit', () => {
     expect(closedBar).toEqual({ time: 240_000, open: 91, high: 96, low: 89, close: 94, volume: 20 });
     expect(store.flagsAt(store.indexOf(240_000))).toBe(Provenance.BACKFILLED);
 
-    // Live bucket merged: h=15, l=8, c=11 (live close kept), o=10
+    // Live bucket merged: h=15, l=8, c=11 (live close kept), o=10, volume=max(live=4, history=10)=10
     const liveBar = store.getBar(store.indexOf(300_000));
     expect(liveBar.open).toBe(10);
     expect(liveBar.high).toBe(15);
     expect(liveBar.low).toBe(8);
     expect(liveBar.close).toBe(11);
+    expect(liveBar.volume).toBe(10);
     expect(store.flagsAt(store.indexOf(300_000))).toBe(Provenance.LIVE | Provenance.BACKFILLED);
 
     expect(backfilledEvents).toEqual([{ from: 240_000, to: 300_000, count: 2 }]);

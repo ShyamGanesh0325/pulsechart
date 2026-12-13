@@ -327,8 +327,16 @@ export class ChartModel {
     const tfMs = this.#timeScale.tfMs;
     const t0 = this.#timeScale.L(x0) * tfMs;
     const t1 = this.#timeScale.L(x1) * tfMs;
-    const fromTime = Math.min(t0, t1);
-    const toTime = Math.max(t0, t1);
+    let fromTime = Math.min(t0, t1);
+    let toTime = Math.max(t0, t1);
+
+    const lastBaseTime =
+      this.#baseStore.length > 0 ? this.#baseStore.timeAt(this.#baseStore.length - 1) : -Infinity;
+    const liveEdge = this.#baseStore.length > 0 && toTime >= lastBaseTime;
+    if (liveEdge) {
+      toTime = lastBaseTime;
+      if (fromTime > toTime) fromTime = toTime;
+    }
 
     const stats = computeRangeStats(
       this.#baseStore,
@@ -338,8 +346,6 @@ export class ChartModel {
       this.#baseInterval,
       tfMs,
     );
-    const lastBaseTime =
-      this.#baseStore.length > 0 ? this.#baseStore.timeAt(this.#baseStore.length - 1) : -Infinity;
     const id = this.#activeRange ? this.#activeRange.id : this.#nextRangeId++;
 
     this.#activeRange = {
@@ -347,7 +353,7 @@ export class ChartModel {
       fromTime,
       toTime,
       pinned: false,
-      liveEdge: toTime >= lastBaseTime,
+      liveEdge,
       stats,
     };
 
@@ -368,14 +374,20 @@ export class ChartModel {
 
     const tfMs = this.#timeScale.tfMs;
     const t = this.#timeScale.L(x) * tfMs;
-    const nextFrom = edge === 'left' ? Math.min(t, target.toTime) : Math.min(target.fromTime, t);
-    const nextTo = edge === 'left' ? Math.max(t, target.toTime) : Math.max(target.fromTime, t);
+    let nextFrom = edge === 'left' ? Math.min(t, target.toTime) : Math.min(target.fromTime, t);
+    let nextTo = edge === 'left' ? Math.max(t, target.toTime) : Math.max(target.fromTime, t);
+
+    const lastBaseTime =
+      this.#baseStore.length > 0 ? this.#baseStore.timeAt(this.#baseStore.length - 1) : -Infinity;
+    const liveEdge = this.#baseStore.length > 0 && nextTo >= lastBaseTime;
+    if (liveEdge) {
+      nextTo = lastBaseTime;
+      if (nextFrom > nextTo) nextFrom = nextTo;
+    }
 
     target.fromTime = nextFrom;
     target.toTime = nextTo;
-    const lastBaseTime =
-      this.#baseStore.length > 0 ? this.#baseStore.timeAt(this.#baseStore.length - 1) : -Infinity;
-    target.liveEdge = nextTo >= lastBaseTime;
+    target.liveEdge = liveEdge;
     target.stats = computeRangeStats(
       this.#baseStore,
       this.#feedGuard.getGaps(),
@@ -772,6 +784,7 @@ export class ChartModel {
       fromTime: r.fromTime,
       toTime: r.toTime,
       pinned: r.pinned,
+      liveEdge: r.liveEdge,
       deltaAbs: s.deltaAbs,
       deltaPct: s.deltaPct,
       high: s.high,

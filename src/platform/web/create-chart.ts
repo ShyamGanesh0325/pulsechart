@@ -168,8 +168,14 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   liveBtn.style.color = '#f9fafb';
   liveBtn.style.cursor = 'pointer';
 
+  const rangeLayer = document.createElement('div');
+  rangeLayer.style.position = 'absolute';
+  rangeLayer.style.inset = '0';
+  rangeLayer.style.pointerEvents = 'none';
+
   wrapper.appendChild(baseCanvas);
   wrapper.appendChild(overlayCanvas);
+  wrapper.appendChild(rangeLayer);
   wrapper.appendChild(liveBtn);
   container.appendChild(wrapper);
 
@@ -179,6 +185,184 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   let cssW = container.clientWidth;
   let cssH = container.clientHeight;
   let dpr = window.devicePixelRatio || 1;
+  let hasShownRangeHint = false;
+  let hintShownForId: number | null = null;
+
+  const stopProp = (e: Event) => {
+    e.stopPropagation();
+  };
+  addListener(rangeLayer, 'pointerdown', stopProp);
+  addListener(rangeLayer, 'mousedown', stopProp);
+  addListener(rangeLayer, 'touchstart', stopProp);
+  addListener(rangeLayer, 'click', (raw) => {
+    if (destroyed || !model) return;
+    const target = raw.target as HTMLElement | null;
+    const btn = target?.closest('button[data-action]') as HTMLButtonElement | null;
+    if (!btn) return;
+    raw.stopPropagation();
+    const id = Number(btn.dataset.rangeId);
+    const action = btn.dataset.action;
+    if (action === 'pin') {
+      model.pinRange(id);
+      invalidate('overlay');
+    } else if (action === 'remove') {
+      model.removeRange(id);
+      invalidate('overlay');
+    }
+  });
+
+  const renderRangeCards = (
+    ranges: ReturnType<ChartModel['buildOverlayScene']>['ranges'],
+    plot: { x: number; y: number; w: number; h: number },
+    theme: ThemeMode,
+    canvasWidth: number,
+  ) => {
+    if (ranges.length === 0) {
+      rangeLayer.innerHTML = '';
+      return;
+    }
+    const isLight = theme === 'light';
+    const cardBg = isLight ? 'rgba(255,255,255,0.92)' : 'rgba(13,17,23,0.9)';
+    const cardText = isLight ? '#111827' : '#e5e7eb';
+    const muted = isLight ? '#6b7280' : '#9ca3af';
+    const border = isLight ? 'rgba(37,99,235,0.65)' : 'rgba(96,165,250,0.7)';
+    const upColor = isLight ? '#16a34a' : '#26a69a';
+    const downColor = isLight ? '#dc2626' : '#ef5350';
+
+    const cardW = 232;
+    const dockBottom = canvasWidth < 520;
+    const frag = document.createDocumentFragment();
+
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i];
+      const x0 = Math.max(plot.x, Math.min(r.x0, r.x1));
+      const x1 = Math.min(plot.x + plot.w, Math.max(r.x0, r.x1));
+      const cardH = 112;
+
+      let left: number;
+      let top: number;
+      if (dockBottom) {
+        left = Math.max(plot.x + 6, Math.min(x0, plot.x + plot.w - cardW - 6));
+        top = plot.y + plot.h - cardH - 8;
+      } else {
+        left =
+          x1 + 10 + cardW <= plot.x + plot.w
+            ? x1 + 10
+            : Math.max(plot.x + 6, x0 - cardW - 10);
+        top = Math.max(
+          plot.y + 34,
+          Math.min(plot.y + 34 + i * (cardH + 8), plot.y + plot.h - cardH - 6),
+        );
+      }
+
+      const card = document.createElement('div');
+      card.style.position = 'absolute';
+      card.style.left = `${Math.round(left)}px`;
+      card.style.top = `${Math.round(top)}px`;
+      card.style.width = `${cardW}px`;
+      card.style.padding = '8px';
+      card.style.borderRadius = '6px';
+      card.style.background = cardBg;
+      card.style.color = cardText;
+      card.style.border = `1px solid ${border}`;
+      card.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      card.style.fontSize = '11px';
+      card.style.lineHeight = '1.35';
+      card.style.pointerEvents = 'auto';
+      card.style.boxShadow = '0 4px 12px rgba(0,0,0,0.28)';
+
+      const header = document.createElement('div');
+      header.style.display = 'flex';
+      header.style.alignItems = 'center';
+      header.style.gap = '4px';
+      header.style.marginBottom = '4px';
+
+      const sign = r.deltaAbs >= 0 ? '+' : '';
+      const deltaSpan = document.createElement('strong');
+      deltaSpan.style.color = r.deltaAbs >= 0 ? upColor : downColor;
+      deltaSpan.style.flex = '1';
+      deltaSpan.textContent = `${sign}${r.deltaAbs.toFixed(2)} (${sign}${r.deltaPct.toFixed(2)}%)`;
+      header.appendChild(deltaSpan);
+
+      if (r.liveEdge) {
+        const liveTag = document.createElement('span');
+        liveTag.textContent = 'LIVE';
+        liveTag.style.fontSize = '9px';
+        liveTag.style.padding = '1px 4px';
+        liveTag.style.borderRadius = '3px';
+        liveTag.style.background = upColor;
+        liveTag.style.color = '#ffffff';
+        header.appendChild(liveTag);
+      }
+
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.dataset.action = 'pin';
+      pinBtn.dataset.rangeId = String(r.id);
+      pinBtn.textContent = r.pinned ? 'Pinned' : '📌 Pin';
+      pinBtn.style.minHeight = '28px';
+      pinBtn.style.padding = '2px 7px';
+      pinBtn.style.borderRadius = '4px';
+      pinBtn.style.border = `1px solid ${border}`;
+      pinBtn.style.background = r.pinned ? '#2563eb' : 'transparent';
+      pinBtn.style.color = r.pinned ? '#ffffff' : cardText;
+      pinBtn.style.cursor = 'pointer';
+      pinBtn.style.fontFamily = 'inherit';
+      pinBtn.style.fontSize = '11px';
+      header.appendChild(pinBtn);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.dataset.action = 'remove';
+      closeBtn.dataset.rangeId = String(r.id);
+      closeBtn.textContent = '✕';
+      closeBtn.style.minHeight = '28px';
+      closeBtn.style.minWidth = '28px';
+      closeBtn.style.padding = '2px 6px';
+      closeBtn.style.borderRadius = '4px';
+      closeBtn.style.border = `1px solid ${border}`;
+      closeBtn.style.background = 'transparent';
+      closeBtn.style.color = cardText;
+      closeBtn.style.cursor = 'pointer';
+      closeBtn.style.fontFamily = 'inherit';
+      closeBtn.style.fontSize = '11px';
+      header.appendChild(closeBtn);
+
+      card.appendChild(header);
+
+      const body = document.createElement('div');
+      body.textContent = `H ${r.high.toFixed(2)}  L ${r.low.toFixed(2)}`;
+      card.appendChild(body);
+
+      const ddRu = document.createElement('div');
+      ddRu.textContent = `DD -${r.maxDrawdownPct.toFixed(2)}%  RU +${r.maxRunupPct.toFixed(2)}%`;
+      card.appendChild(ddRu);
+
+      const volVwap = document.createElement('div');
+      volVwap.textContent = `Vol ${(r.volatilityTf * 100).toFixed(2)}%  VWAP ${r.vwap.toFixed(2)}`;
+      card.appendChild(volVwap);
+
+      const qual = document.createElement('div');
+      qual.style.color = muted;
+      qual.textContent = `${r.bars} bars · ${r.gaps}g ${r.revisedBars}r ${r.backfilledBars}b`;
+      card.appendChild(qual);
+
+      if (!hasShownRangeHint || hintShownForId === r.id) {
+        hasShownRangeHint = true;
+        hintShownForId = r.id;
+        const hint = document.createElement('div');
+        hint.style.marginTop = '4px';
+        hint.style.fontSize = '10px';
+        hint.style.color = muted;
+        hint.textContent = 'Drag edges to adjust · Pin to keep across timeframes';
+        card.appendChild(hint);
+      }
+
+      frag.appendChild(card);
+    }
+
+    rangeLayer.replaceChildren(frag);
+  };
 
   const scheduler = new RenderScheduler(
     (doBase, doOverlay) => {
@@ -211,6 +395,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       if (doOverlay) {
         const overlayScene = model.buildOverlayScene(cssW, cssH);
         renderer.paintOverlay(overlayScene);
+        renderRangeCards(overlayScene.ranges, overlayScene.plot, overlayScene.theme, cssW);
       }
     },
     (delta) => {
@@ -234,7 +419,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   const cleanupGestures = attachGestures(wrapper, overlayCanvas, model, invalidate, {
     addListener,
     setTimeout: trackTimeout,
-    getRangeHitTargets: () => renderer?.getRangeHitTargets() ?? [],
+    getRangeEdgeTargets: () => renderer?.getRangeEdgeTargets() ?? [],
   });
   disposers.push(cleanupGestures);
 

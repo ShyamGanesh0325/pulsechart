@@ -20,6 +20,9 @@ const resKvEl = document.getElementById('res-kv')!;
 const symbolSelect = document.getElementById('symbol-select') as HTMLSelectElement;
 const themeBtn = document.getElementById('theme-btn') as HTMLButtonElement;
 const fitBtn = document.getElementById('fit-btn') as HTMLButtonElement;
+const helpBtn = document.getElementById('help-btn') as HTMLButtonElement;
+const helpPanel = document.getElementById('help-panel')!;
+const helpClose = document.getElementById('help-close') as HTMLButtonElement;
 const dupSlider = document.getElementById('dup-slider') as HTMLInputElement;
 const oooSlider = document.getElementById('ooo-slider') as HTMLInputElement;
 const dupVal = document.getElementById('dup-val')!;
@@ -229,6 +232,13 @@ themeBtn.addEventListener('click', () => {
 
 fitBtn.addEventListener('click', () => {
   chart?.fitAll();
+});
+
+helpBtn.addEventListener('click', () => {
+  helpPanel.style.display = helpPanel.style.display === 'none' ? 'block' : 'none';
+});
+helpClose.addEventListener('click', () => {
+  helpPanel.style.display = 'none';
 });
 
 const syncChaos = () => {

@@ -1,7 +1,7 @@
 // Unified Pointer Events, wheel, and keyboard input handler (pan, pinch, long-press, shift-drag).
 
 import type { ChartModel } from '../../core/chart-model';
-import type { RangeHitTarget } from '../../render/canvas/canvas-renderer';
+import { hitTestRangeEdge, type RangeEdgeTarget } from '../../render/canvas/canvas-renderer';
 import type { RenderLayer } from './scheduler';
 
 export interface GestureHooks {
@@ -12,7 +12,7 @@ export interface GestureHooks {
     options?: AddEventListenerOptions | boolean,
   ) => void;
   setTimeout: (cb: () => void, ms: number) => () => void;
-  getRangeHitTargets?: () => RangeHitTarget[];
+  getRangeEdgeTargets?: () => RangeEdgeTarget[];
 }
 
 interface PointerState {
@@ -89,34 +89,14 @@ export function attachGestures(
       dragStartX = x;
       lastX = x;
 
-      // Hit-test range cards (pin / close) and edge handles
-      const targets = hooks.getRangeHitTargets?.() ?? [];
-      for (let i = targets.length - 1; i >= 0; i--) {
-        const t = targets[i];
-        if (inRect(x, y, t.pinRect)) {
-          model.pinRange(t.id);
-          invalidate('overlay');
-          return;
-        }
-        if (inRect(x, y, t.closeRect)) {
-          model.removeRange(t.id);
-          invalidate('overlay');
-          return;
-        }
-        if (y >= t.plotY && y <= t.plotY + t.plotH) {
-          if (Math.abs(x - t.leftHandleX) <= 6) {
-            mode = 'rangeEdge';
-            editingRangeId = t.id;
-            editingEdge = 'left';
-            return;
-          }
-          if (Math.abs(x - t.rightHandleX) <= 6) {
-            mode = 'rangeEdge';
-            editingRangeId = t.id;
-            editingEdge = 'right';
-            return;
-          }
-        }
+      // Hit-test range edge handles in CSS px (±8px) BEFORE pan
+      const edgeHit = hitTestRangeEdge(hooks.getRangeEdgeTargets?.() ?? [], x, y, 8);
+      if (edgeHit) {
+        mode = 'rangeEdge';
+        editingRangeId = edgeHit.id;
+        editingEdge = edgeHit.edge;
+        overlayCanvas.style.cursor = 'ew-resize';
+        return;
       }
 
       if (e.pointerType === 'touch') {
@@ -227,8 +207,10 @@ export function attachGestures(
       }
     }
 
-    // Hover: ONLY invalidate overlay, NEVER base!
+    // Hover: ONLY invalidate overlay, NEVER base! Set ew-resize cursor over edge handles.
     if (pointers.size === 0) {
+      const edgeHit = hitTestRangeEdge(hooks.getRangeEdgeTargets?.() ?? [], x, y, 8);
+      overlayCanvas.style.cursor = edgeHit ? 'ew-resize' : '';
       model.setCrosshair(x, y);
       invalidate('overlay');
     }
@@ -258,6 +240,7 @@ export function attachGestures(
       } else if (mode === 'rangeEdge') {
         const { x } = toLocal(e);
         model.updateRangeEdgeByPixels(editingRangeId, editingEdge, x, true);
+        overlayCanvas.style.cursor = '';
         invalidate('overlay');
       }
       mode = 'idle';
@@ -375,12 +358,4 @@ export function attachGestures(
     }
     pointers.clear();
   };
-}
-
-function inRect(
-  x: number,
-  y: number,
-  r: { x: number; y: number; w: number; h: number },
-): boolean {
-  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }

@@ -199,6 +199,7 @@
         </div>
         <button id="theme-btn">Light</button>
         <button id="fit-btn">Fit All</button>
+        <button id="help-btn" title="Keyboard &amp; Gesture Help">?</button>
         <a href="./embed.html" style="color: var(--muted); text-decoration: none">IIFE</a>
         <a href="./iframe.html" style="color: var(--muted); text-decoration: none">Iframe</a>
         <span class="pill" id="health-pill">● Live (Sim)</span>
@@ -208,6 +209,34 @@
         <div class="chart-area">
           <div id="chart"></div>
           <div class="dev-counter" id="dev-counter">base: 0 | overlay: 0 | res: 0</div>
+          <div
+            id="help-panel"
+            style="
+              display: none;
+              position: absolute;
+              top: 10px;
+              left: 14px;
+              z-index: 20;
+              padding: 10px 12px;
+              background: var(--panel);
+              border: 1px solid var(--border);
+              border-radius: 6px;
+              font-size: 11px;
+              line-height: 1.6;
+              box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+            "
+          >
+            <div style="display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px">
+              <strong>Controls &amp; Gestures</strong>
+              <button id="help-close" style="padding: 0 6px">✕</button>
+            </div>
+            <div><strong>Drag</strong> = pan</div>
+            <div><strong>Wheel / Pinch</strong> = zoom</div>
+            <div><strong>Shift+drag / Long-press+drag</strong> = Range Inspector</div>
+            <div><strong>Double-click</strong> = fit all</div>
+            <div><strong>End</strong> = jump to live</div>
+            <div><strong>Esc</strong> = clear selection</div>
+          </div>
         </div>
 
         <aside class="panel">

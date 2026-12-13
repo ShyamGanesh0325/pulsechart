@@ -83,6 +83,7 @@ export interface RangeView {
   fromTime: number;
   toTime: number;
   pinned: boolean;
+  liveEdge: boolean;
   deltaAbs: number;
   deltaPct: number;
   high: number;
