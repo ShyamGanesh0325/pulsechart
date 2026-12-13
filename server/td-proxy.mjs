@@ -1,8 +1,21 @@
 // Twelve Data key-hiding proxy (REST /td/history + WS relay /td/ws) plus mock fallback routes.
 
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+
+// Load .env.local manually if not already loaded via --env-file-if-exists
+if (!process.env.TWELVEDATA_API_KEY && fs.existsSync(path.resolve('.env.local'))) {
+  const lines = fs.readFileSync(path.resolve('.env.local'), 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
+    if (m && !process.env[m[1]]) {
+      process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+    }
+  }
+}
 
 const PORT = Number(process.env.PORT) || 8787;
 const API_KEY = process.env.TWELVEDATA_API_KEY || '';
@@ -376,6 +389,10 @@ let mockSeq = 0;
 wss.on('connection', (ws, req) => {
   const reqUrl = new URL(req.url ?? '/', `http://localhost:${PORT}`);
   if (reqUrl.pathname === '/td/ws') {
+    if (!API_KEY) {
+      ws.close(1008, 'TWELVEDATA_API_KEY not configured');
+      return;
+    }
     tdClients.set(ws, null);
     ensureUpstream();
 
@@ -505,6 +522,6 @@ process.on('SIGTERM', shutdown);
 
 server.listen(PORT, () => {
   console.log(
-    `PulseChart proxy listening on http://localhost:${PORT} (Twelve Data key: ${API_KEY ? 'configured' : 'missing'})`,
+    `PulseChart server on :${PORT} | mock: on | twelvedata: ${API_KEY ? 'on' : 'off'} (key configured: ${API_KEY ? 'yes' : 'no'})`,
   );
 });

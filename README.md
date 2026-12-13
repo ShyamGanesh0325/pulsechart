@@ -13,7 +13,7 @@
 ```bash
 npm i
 cp .env.example .env.local   # Optional: add TWELVEDATA_API_KEY for live data
-npm run server               # Mock WS + history server on :8787 (or use npm run server:td)
+npm run server               # Single server on :8787 (Mock + Twelve Data /td/* routes)
 npm run dev                  # Vite demo on http://localhost:5173
 ```
 
@@ -30,8 +30,9 @@ Open `http://localhost:5173` and run through this checklist:
 
 ```bash
 npm install
-npm run server   # Starts mock WebSocket + HTTP history server on :8787
-npm run dev      # Starts Vite demo on :5173 (auto-falls back to SimulatedFeed if :8787 is down)
+cp .env.example .env.local   # Optional: add TWELVEDATA_API_KEY for live Twelve Data
+npm run server               # Starts unified server (mock + /td/*) on :8787
+npm run dev                  # Starts Vite demo on :5173 (auto-falls back to SimulatedFeed if :8787 is down)
 ```
 
 ### Using Twelve Data (Live Market Data)
@@ -41,10 +42,10 @@ npm run dev      # Starts Vite demo on :5173 (auto-falls back to SimulatedFeed i
    cp .env.example .env.local
    # edit .env.local: TWELVEDATA_API_KEY=your_key_here
    ```
-2. Start the key-hiding Node proxy and the Vite demo:
+2. Start the server and the Vite demo (one server, one port):
    ```bash
-   npm run server:td   # Loads .env.local via node --env-file=.env.local on :8787
-   npm run dev         # Demo detects /td/health keyConfigured:true and defaults to Twelve Data
+   npm run server   # Automatically loads .env.local if present (alias: npm run server:td)
+   npm run dev      # Demo detects /td/health keyConfigured:true and defaults to Twelve Data
    ```
 
 **Why a Node proxy?**  
