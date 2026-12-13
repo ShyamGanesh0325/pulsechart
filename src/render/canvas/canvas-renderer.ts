@@ -481,13 +481,15 @@ export class CanvasRenderer {
     ctx.clearRect(0, 0, scene.width, scene.height);
     ctx.font = FONT;
 
-    // 1. Ranges (translucent band + visible grip handles in CSS px)
+    // 1. Ranges (translucent band + visible 8x28 high-contrast grip handles in CSS px)
     this.#rangeEdgeTargets = [];
     if (scene.ranges.length > 0) {
       for (let i = 0; i < scene.ranges.length; i++) {
         const r = scene.ranges[i];
-        const x0 = Math.max(plot.x, Math.min(r.x0, r.x1));
-        const x1 = Math.min(plot.x + plot.w, Math.max(r.x0, r.x1));
+        const rawX0 = Math.min(r.x0, r.x1);
+        const rawX1 = Math.max(r.x0, r.x1);
+        const x0 = Math.max(plot.x, rawX0);
+        const x1 = Math.min(plot.x + plot.w, rawX1);
         const rw = x1 - x0;
         if (rw > 0) {
           ctx.fillStyle = palette.rangeBg;
@@ -497,14 +499,21 @@ export class CanvasRenderer {
           ctx.strokeRect(snapHalf(x0), snapHalf(plot.y), rw, plot.h);
         }
 
-        // Visible grip pills at both edges (with 2 short vertical lines)
-        this.#drawGripPill(ctx, x0, plot.y + plot.h * 0.5, palette);
-        this.#drawGripPill(ctx, x1, plot.y + plot.h * 0.5, palette);
+        const leftVisible = rawX0 >= plot.x && rawX0 <= plot.x + plot.w;
+        const rightVisible = rawX1 >= plot.x && rawX1 <= plot.x + plot.w;
+        const cy = plot.y + plot.h * 0.5;
+
+        if (leftVisible) {
+          this.#drawGripPill(ctx, rawX0, cy, palette);
+        }
+        if (rightVisible) {
+          this.#drawGripPill(ctx, rawX1, cy, palette);
+        }
 
         this.#rangeEdgeTargets.push({
           id: r.id,
-          leftHandleX: x0,
-          rightHandleX: x1,
+          leftHandleX: leftVisible ? rawX0 : Number.NaN,
+          rightHandleX: rightVisible ? rawX1 : Number.NaN,
           plotY: plot.y,
           plotH: plot.h,
         });
@@ -604,11 +613,11 @@ export class CanvasRenderer {
     palette: ThemePalette,
   ): void {
     const w = 8;
-    const h = 32;
-    const x = cx - w * 0.5;
-    const y = cy - h * 0.5;
-    ctx.fillStyle = palette.legendBg;
-    ctx.strokeStyle = palette.rangeBorder;
+    const h = 28;
+    const x = Math.round(cx - w * 0.5);
+    const y = Math.round(cy - h * 0.5);
+    ctx.fillStyle = palette.lastPriceBg;
+    ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1;
     ctx.beginPath();
     if (typeof ctx.roundRect === 'function') {
@@ -619,13 +628,13 @@ export class CanvasRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // 2 short grip lines inside pill
-    ctx.strokeStyle = palette.rangeBorder;
+    // 2 short high-contrast vertical grip lines inside pill
+    ctx.strokeStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(snapHalf(cx - 1.5), cy - 7);
-    ctx.lineTo(snapHalf(cx - 1.5), cy + 7);
-    ctx.moveTo(snapHalf(cx + 1.5), cy - 7);
-    ctx.lineTo(snapHalf(cx + 1.5), cy + 7);
+    ctx.moveTo(snapHalf(cx - 1.5), cy - 6);
+    ctx.lineTo(snapHalf(cx - 1.5), cy + 6);
+    ctx.moveTo(snapHalf(cx + 1.5), cy - 6);
+    ctx.lineTo(snapHalf(cx + 1.5), cy + 6);
     ctx.stroke();
   }
 }

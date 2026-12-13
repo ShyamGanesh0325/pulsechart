@@ -46,6 +46,16 @@ describe('Live-edge clamping & hardening edge cases', () => {
     model.pushTick({ t: t0 + 2 * MIN + 500, price: 110, size: 5 });
     expect(model.getRanges()[0].bars).toBe(3);
     expect(model.getRanges()[0].high).toBe(110);
+
+    // Range fully in history -> liveEdge must be false and must NOT update on new ticks
+    const histRange = model.setRangeByPixels(660, 680, true)!;
+    expect(histRange.toTime).toBeLessThan(t0 + 2 * MIN);
+    const histOverlay = model.buildOverlayScene(800, 400);
+    expect(histOverlay.ranges[0].liveEdge).toBe(false);
+    const prevBars = histOverlay.ranges[0].bars;
+
+    model.pushTick({ t: t0 + 3 * MIN + 500, price: 115, size: 5 });
+    expect(model.getRanges()[0].bars).toBe(prevBars);
   });
 
   it('never throws on empty history, single bar, all-equal prices, resize to 0 width, or rapid TF switching', () => {
