@@ -98,6 +98,8 @@ wss.on('connection', (ws) => {
   let duplicatePct = 0;
   let outOfOrderPct = 0;
   let droppedMinuteBucket = -1;
+  let subGen = 0;
+  let interval = null;
   const timers = new Set();
 
   const clearTimers = () => {
@@ -105,57 +107,76 @@ wss.on('connection', (ws) => {
     timers.clear();
   };
 
-  const schedule = (fn, ms) => {
+  const stopStream = () => {
+    if (interval !== null) {
+      clearInterval(interval);
+      interval = null;
+    }
+    clearTimers();
+  };
+
+  const schedule = (fn, ms, gen) => {
     const id = setTimeout(() => {
       timers.delete(id);
-      if (ws.readyState === ws.OPEN) fn();
+      if (ws.readyState === ws.OPEN && gen === subGen) fn();
     }, ms);
     timers.add(id);
   };
 
-  const sendTick = (tick) => {
-    if (ws.readyState !== ws.OPEN) return;
+  const sendTick = (tick, gen) => {
+    if (ws.readyState !== ws.OPEN || gen !== subGen) return;
     if (tick.symbol !== symbol) return;
     ws.send(JSON.stringify({ type: 'tick', symbol: tick.symbol, tick }));
   };
 
-  const interval = setInterval(() => {
-    if (ws.readyState !== ws.OPEN) return;
-    const now = Date.now();
-    const bucket = Math.floor(now / MIN_MS) * MIN_MS;
-    if (bucket === droppedMinuteBucket) return;
+  const startStream = () => {
+    stopStream();
+    subGen++;
+    const gen = subGen;
+    const activeSymbol = symbol;
 
-    seq++;
-    const tick = {
-      t: now,
-      price: priceAt(symbol, now),
-      size: Number((0.1 + Math.random() * 2.5).toFixed(4)),
-      id: `srv-${seq}`,
-      symbol,
-    };
+    interval = setInterval(() => {
+      if (ws.readyState !== ws.OPEN || gen !== subGen) return;
+      const now = Date.now();
+      const bucket = Math.floor(now / MIN_MS) * MIN_MS;
+      if (bucket === droppedMinuteBucket) return;
 
-    if (Math.random() * 100 < outOfOrderPct) {
-      const delay = 2000 + Math.random() * 88_000;
-      schedule(() => sendTick(tick), delay);
-    } else {
-      sendTick(tick);
-    }
+      seq++;
+      const tick = {
+        t: now,
+        price: priceAt(activeSymbol, now),
+        size: Number((0.1 + Math.random() * 2.5).toFixed(4)),
+        id: `srv-${seq}`,
+        symbol: activeSymbol,
+      };
 
-    if (Math.random() * 100 < duplicatePct) {
-      schedule(() => sendTick(tick), 150 + Math.random() * 450);
-    }
-  }, 1000);
+      if (Math.random() * 100 < outOfOrderPct) {
+        const delay = 2000 + Math.random() * 88_000;
+        schedule(() => sendTick(tick, gen), delay, gen);
+      } else {
+        sendTick(tick, gen);
+      }
+
+      if (Math.random() * 100 < duplicatePct) {
+        schedule(() => sendTick(tick, gen), 150 + Math.random() * 450, gen);
+      }
+    }, 1000);
+  };
+
+  startStream();
 
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(String(raw));
       if (msg.type === 'subscribe' && typeof msg.symbol === 'string') {
         if (msg.symbol !== symbol) {
-          clearTimers();
           symbol = msg.symbol;
+          droppedMinuteBucket = -1;
+          startStream();
         }
       } else if (msg.type === 'unsubscribe') {
-        clearTimers();
+        subGen++;
+        stopStream();
       } else if (msg.type === 'chaos') {
         if (typeof msg.duplicatePct === 'number') duplicatePct = msg.duplicatePct;
         if (typeof msg.outOfOrderPct === 'number') outOfOrderPct = msg.outOfOrderPct;
@@ -172,8 +193,8 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
-    clearInterval(interval);
-    clearTimers();
+    subGen++;
+    stopStream();
   });
 });
 

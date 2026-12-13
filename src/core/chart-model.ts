@@ -90,7 +90,7 @@ export class ChartModel {
   #connectionState: ConnectionState = 'connected';
   #lastTickAt = 0;
 
-  #symbol = 'BTC-USD';
+  #symbol: string | undefined = undefined;
   #seriesName?: string;
 
   #width = 800;
@@ -150,7 +150,7 @@ export class ChartModel {
   }
 
   getSeries(): { symbol: string; name?: string } {
-    return { symbol: this.#symbol, name: this.#seriesName };
+    return { symbol: this.#symbol ?? '', name: this.#seriesName };
   }
 
   setTheme(theme: ThemeMode): void {
@@ -837,7 +837,7 @@ export class ChartModel {
 
   #buildLegend(bar: Bar, flags: number, lateCount: number, decimals: number): LegendView {
     return {
-      symbol: this.#symbol,
+      symbol: this.#symbol ?? '',
       timeframe: this.#timeframe,
       timeText: formatFullTime(bar.time, this.#timezoneOffsetMin),
       open: this.#priceScale.formatValue(bar.open, decimals),
@@ -948,7 +948,11 @@ function formatGapDuration(ms: number): string {
 function formatCountdown(remainingMs: number): string {
   if (remainingMs <= 0) return '00:00';
   const totalSec = Math.ceil(remainingMs / 1000);
-  const mins = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }

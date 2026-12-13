@@ -43,6 +43,7 @@ export class WsFeed implements FeedClient {
   #everConnected = false;
   #hasLoadedHistory = false;
   #lastBarTime = 0;
+  #subGen = 0;
   #historyAbort: AbortController | null = null;
   #destroyed = false;
 
@@ -58,11 +59,14 @@ export class WsFeed implements FeedClient {
 
   start(symbol: string): void {
     this.#symbol = symbol;
+    this.#subGen++;
     this.#connect();
   }
 
   async setSymbol(symbol: string): Promise<void> {
     this.#symbol = symbol;
+    this.#subGen++;
+    const gen = this.#subGen;
     this.#hasLoadedHistory = false;
     this.#lastBarTime = 0;
     this.#abortHistoryFetch();
@@ -74,7 +78,9 @@ export class WsFeed implements FeedClient {
       this.#historyAbort = ctrl;
       try {
         const bars = await this.fetchHistory(symbol, now - SEVEN_DAYS_MIN * MIN_MS, now, ctrl.signal);
-        if (this.#destroyed || symbol !== this.#symbol || ctrl.signal.aborted) return;
+        if (this.#destroyed || gen !== this.#subGen || symbol !== this.#symbol || ctrl.signal.aborted) {
+          return;
+        }
         if (bars.length > 0) this.#lastBarTime = bars[bars.length - 1].time;
         this.#hasLoadedHistory = true;
         this.#handlers.onHistory(bars);
@@ -118,6 +124,7 @@ export class WsFeed implements FeedClient {
 
   destroy(): void {
     this.#destroyed = true;
+    this.#subGen++;
     this.#abortHistoryFetch();
     if (this.#reconnectTimer !== null) {
       window.clearTimeout(this.#reconnectTimer);
@@ -150,6 +157,7 @@ export class WsFeed implements FeedClient {
       ws.send(JSON.stringify({ type: 'chaos', ...this.#chaos }));
 
       const targetSymbol = this.#symbol;
+      const gen = this.#subGen;
       this.#abortHistoryFetch();
       const ctrl = new AbortController();
       this.#historyAbort = ctrl;
@@ -163,14 +171,28 @@ export class WsFeed implements FeedClient {
             now,
             ctrl.signal,
           );
-          if (this.#destroyed || targetSymbol !== this.#symbol || ctrl.signal.aborted) return;
+          if (
+            this.#destroyed ||
+            gen !== this.#subGen ||
+            targetSymbol !== this.#symbol ||
+            ctrl.signal.aborted
+          ) {
+            return;
+          }
           if (bars.length > 0) this.#lastBarTime = bars[bars.length - 1].time;
           this.#hasLoadedHistory = true;
           this.#handlers.onHistory(bars);
         } else {
           const from = this.#lastBarTime || now - 5 * MIN_MS;
           const bars = await this.fetchHistory(targetSymbol, from, now, ctrl.signal);
-          if (this.#destroyed || targetSymbol !== this.#symbol || ctrl.signal.aborted) return;
+          if (
+            this.#destroyed ||
+            gen !== this.#subGen ||
+            targetSymbol !== this.#symbol ||
+            ctrl.signal.aborted
+          ) {
+            return;
+          }
           if (bars.length > 0) {
             this.#lastBarTime = bars[bars.length - 1].time;
             this.#handlers.onBackfill(bars);
@@ -196,9 +218,10 @@ export class WsFeed implements FeedClient {
           msg.symbol === this.#symbol &&
           (!msg.tick.symbol || msg.tick.symbol === this.#symbol)
         ) {
-          const bucket = Math.floor(msg.tick.t / MIN_MS) * MIN_MS;
+          const tick: Tick = { ...msg.tick, symbol: msg.tick.symbol ?? msg.symbol };
+          const bucket = Math.floor(tick.t / MIN_MS) * MIN_MS;
           if (bucket > this.#lastBarTime) this.#lastBarTime = bucket;
-          this.#handlers.onTick(msg.tick);
+          this.#handlers.onTick(tick);
         }
       } catch {
         // Ignore malformed message

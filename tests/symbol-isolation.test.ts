@@ -11,7 +11,7 @@ describe('Cross-symbol isolation', () => {
     vi.unstubAllGlobals();
   });
 
-  it('rejects a late tick or bar with a different symbol and increments wrongSymbol', () => {
+  it('rejects a late tick or bar with a different or missing symbol and increments wrongSymbol', () => {
     const model = new ChartModel();
     model.setSeries({ symbol: 'ETH-USD' });
     model.setHistory([
@@ -21,6 +21,8 @@ describe('Cross-symbol isolation', () => {
 
     // Delayed BTC tick arrives after switching to ETH
     model.pushTick({ t: 500, price: 42_500, size: 1, symbol: 'BTC-USD' });
+    // Tick missing symbol altogether when series symbol is active
+    model.pushTick({ t: 600, price: 42_600, size: 1 });
     model.pushBar({
       time: 0,
       open: 42_000,
@@ -32,7 +34,7 @@ describe('Cross-symbol isolation', () => {
     });
 
     const stats = model.getStats();
-    expect(stats.wrongSymbol).toBe(2);
+    expect(stats.wrongSymbol).toBe(3);
 
     // ETH price scale was not blown up
     const base = model.buildBaseScene(800, 400);

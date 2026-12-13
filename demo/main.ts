@@ -41,6 +41,53 @@ let currentTf = '1m';
 let currentTheme: ThemeMode = 'dark';
 let lastTickWall = 0;
 
+let gapDebounceTimer: number | null = null;
+let pendingGapFrom = Infinity;
+let pendingGapTo = -Infinity;
+let inFlightBackfillSymbol: string | null = null;
+
+function clearGapBackfillState(): void {
+  if (gapDebounceTimer !== null) {
+    window.clearTimeout(gapDebounceTimer);
+    gapDebounceTimer = null;
+  }
+  pendingGapFrom = Infinity;
+  pendingGapTo = -Infinity;
+  inFlightBackfillSymbol = null;
+}
+
+function scheduleGapBackfill(from: number, to: number): void {
+  pendingGapFrom = Math.min(pendingGapFrom, from);
+  pendingGapTo = Math.max(pendingGapTo, to);
+  if (gapDebounceTimer !== null) {
+    window.clearTimeout(gapDebounceTimer);
+  }
+  gapDebounceTimer = window.setTimeout(async () => {
+    gapDebounceTimer = null;
+    const sym = currentSymbol;
+    if (!chart || !feed || inFlightBackfillSymbol === sym) return;
+    const fetchFrom = pendingGapFrom;
+    const fetchTo = pendingGapTo;
+    pendingGapFrom = Infinity;
+    pendingGapTo = -Infinity;
+    if (!Number.isFinite(fetchFrom) || !Number.isFinite(fetchTo) || fetchFrom > fetchTo) return;
+
+    inFlightBackfillSymbol = sym;
+    try {
+      const bars = await feed.fetchHistory(sym, fetchFrom, fetchTo);
+      if (chart && sym === currentSymbol && bars.length > 0) {
+        chart.mergeHistory(bars);
+      }
+    } catch {
+      // Ignore backfill errors during disconnect
+    } finally {
+      if (inFlightBackfillSymbol === sym) {
+        inFlightBackfillSymbol = null;
+      }
+    }
+  }, 300);
+}
+
 function mountChart(): void {
   if (chart) return;
   chart = createChart(chartEl, {
@@ -51,6 +98,7 @@ function mountChart(): void {
   chart.setSeries({ symbol: currentSymbol });
   chart.setTimeframe(currentTf);
   chart.on('stats', renderStats);
+  chart.on('gap', ({ from, to }) => scheduleGapBackfill(from, to));
 }
 
 function startFeed(): void {
@@ -159,6 +207,7 @@ window.setInterval(updateResourceDisplay, 250);
 
 symbolSelect.addEventListener('change', () => {
   currentSymbol = symbolSelect.value;
+  clearGapBackfillState();
   chart?.setSeries({ symbol: currentSymbol });
   feed?.setSymbol(currentSymbol);
 });
@@ -197,6 +246,7 @@ killConnBtn.addEventListener('click', () => feed?.killConnection());
 
 destroyBtn.addEventListener('click', () => {
   if (!chart) return;
+  clearGapBackfillState();
   chart.destroy();
   chart = null;
   updateResourceDisplay();

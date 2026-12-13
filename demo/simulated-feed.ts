@@ -61,6 +61,7 @@ export class SimulatedFeed implements FeedClient {
   #timers = new Set<number>();
   #seq = 0;
   #lastBarTime = 0;
+  #subGen = 0;
   #historyAbort: AbortController | null = null;
   #destroyed = false;
 
@@ -70,18 +71,22 @@ export class SimulatedFeed implements FeedClient {
 
   async start(symbol: string): Promise<void> {
     this.#symbol = symbol;
+    this.#subGen++;
+    const gen = this.#subGen;
     this.#handlers.onConnectionState('connected');
-    await this.#loadHistory(symbol);
-    if (!this.#destroyed) {
+    await this.#loadHistory(symbol, gen);
+    if (!this.#destroyed && gen === this.#subGen) {
       this.#startTickLoop();
     }
   }
 
   async setSymbol(symbol: string): Promise<void> {
     this.#symbol = symbol;
+    this.#subGen++;
+    const gen = this.#subGen;
     this.#lastBarTime = 0;
     this.#clearPendingTimers();
-    await this.#loadHistory(symbol);
+    await this.#loadHistory(symbol, gen);
   }
 
   setChaos(chaos: ChaosConfig): void {
@@ -131,20 +136,23 @@ export class SimulatedFeed implements FeedClient {
 
   destroy(): void {
     this.#destroyed = true;
+    this.#subGen++;
     this.#historyAbort?.abort();
     this.#historyAbort = null;
     this.#stopTickLoop();
     this.#clearPendingTimers();
   }
 
-  async #loadHistory(symbol: string): Promise<void> {
+  async #loadHistory(symbol: string, gen: number): Promise<void> {
     this.#historyAbort?.abort();
     const ctrl = new AbortController();
     this.#historyAbort = ctrl;
 
     const now = Date.now();
     const bars = await this.fetchHistory(symbol, now - SEVEN_DAYS_MIN * MIN_MS, now, ctrl.signal);
-    if (this.#destroyed || symbol !== this.#symbol || ctrl.signal.aborted) return;
+    if (this.#destroyed || gen !== this.#subGen || symbol !== this.#symbol || ctrl.signal.aborted) {
+      return;
+    }
     if (bars.length > 0) {
       this.#lastBarTime = bars[bars.length - 1].time;
     }
@@ -160,8 +168,9 @@ export class SimulatedFeed implements FeedClient {
 
   #startTickLoop(): void {
     this.#stopTickLoop();
+    const gen = this.#subGen;
     this.#intervalId = window.setInterval(() => {
-      if (this.#destroyed) return;
+      if (this.#destroyed || gen !== this.#subGen) return;
       const now = Date.now();
       const bucket = Math.floor(now / MIN_MS) * MIN_MS;
       if (bucket === this.#droppedMinuteBucket) return;
@@ -178,7 +187,7 @@ export class SimulatedFeed implements FeedClient {
       this.#lastBarTime = Math.max(this.#lastBarTime, bucket);
 
       const deliver = () => {
-        if (!this.#destroyed && tick.symbol === this.#symbol) {
+        if (!this.#destroyed && gen === this.#subGen && tick.symbol === this.#symbol) {
           this.#handlers.onTick(tick);
         }
       };

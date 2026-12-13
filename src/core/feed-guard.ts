@@ -110,7 +110,7 @@ export class FeedGuard {
   pushTick(tick: Tick): MutationRange | null {
     this.#stats.received++;
 
-    if (tick.symbol !== undefined && this.#symbol !== undefined && tick.symbol !== this.#symbol) {
+    if (this.#symbol !== undefined && tick.symbol !== this.#symbol) {
       this.#stats.wrongSymbol++;
       this.#emitStats();
       return null;
@@ -259,7 +259,7 @@ export class FeedGuard {
   pushBar(bar: Bar): MutationRange | null {
     this.#stats.received++;
 
-    if (bar.symbol !== undefined && this.#symbol !== undefined && bar.symbol !== this.#symbol) {
+    if (this.#symbol !== undefined && bar.symbol !== this.#symbol) {
       this.#stats.wrongSymbol++;
       this.#emitStats();
       return null;
