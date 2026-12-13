@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- PulseChart interactive demo page with chaos panel, feed stats, and lifecycle stress controls. -->
+<!-- PulseChart interactive trading demo with chaos controls and lifecycle proof. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PulseChart — Real-Time Financial Chart</title>
+    <title>PulseChart — Real-Time Financial Charting</title>
     <style>
       :root {
         --bg: #0b0f17;
@@ -22,6 +22,7 @@
         --text: #111827;
         --muted: #6b7280;
         --btn-bg: #e5e7eb;
+        --accent: #2563eb;
       }
       * {
         box-sizing: border-box;
@@ -33,13 +34,14 @@
         background: var(--bg);
         color: var(--text);
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
       }
       .app {
         display: flex;
         flex-direction: column;
         height: 100%;
       }
-      header.toolbar {
+      .header {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -47,49 +49,42 @@
         padding: 8px 12px;
         background: var(--panel);
         border-bottom: 1px solid var(--border);
-        font-size: 12px;
       }
-      .spacer {
-        flex: 1;
-      }
-      select,
-      button {
+      .header select,
+      .header button,
+      .panel button {
         background: var(--btn-bg);
         color: var(--text);
         border: 1px solid var(--border);
         border-radius: 4px;
         padding: 4px 8px;
-        cursor: pointer;
         font-family: inherit;
         font-size: 12px;
+        cursor: pointer;
       }
-      button.active {
+      .header button.active {
         background: var(--accent);
         border-color: #3b82f6;
         color: #ffffff;
       }
-      button.danger {
-        border-color: rgba(239, 68, 68, 0.5);
-        color: #fca5a5;
-      }
       .pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 3px 9px;
+        margin-left: auto;
+        padding: 3px 10px;
         border-radius: 999px;
+        background: rgba(34, 197, 94, 0.15);
+        color: #4ade80;
+        border: 1px solid rgba(34, 197, 94, 0.3);
         font-size: 11px;
-        border: 1px solid var(--border);
-        background: var(--btn-bg);
-      }
-      .pill.live {
-        color: #34d399;
       }
       .pill.stale {
+        background: rgba(245, 158, 11, 0.15);
         color: #fbbf24;
+        border-color: rgba(245, 158, 11, 0.3);
       }
       .pill.reconnecting {
-        color: #93c5fd;
+        background: rgba(239, 68, 68, 0.15);
+        color: #f87171;
+        border-color: rgba(239, 68, 68, 0.3);
       }
       .workspace {
         display: flex;
@@ -100,7 +95,7 @@
         position: relative;
         flex: 1;
         min-width: 0;
-        min-height: 300px;
+        min-height: 320px;
       }
       #chart {
         width: 100%;
@@ -111,71 +106,70 @@
         top: 10px;
         right: 76px;
         padding: 3px 8px;
-        background: rgba(17, 24, 39, 0.85);
+        background: rgba(17, 24, 39, 0.8);
         color: #e5e7eb;
         border: 1px solid rgba(255, 255, 255, 0.15);
         border-radius: 4px;
         font-size: 11px;
         pointer-events: none;
       }
-      aside.side-panel {
+      .panel {
         width: 280px;
-        flex-shrink: 0;
+        padding: 12px;
         background: var(--panel);
         border-left: 1px solid var(--border);
-        padding: 12px;
         overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 14px;
-        font-size: 12px;
-      }
-      .section {
-        border: 1px solid var(--border);
-        border-radius: 6px;
-        padding: 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
       }
       .section h3 {
-        margin: 0;
+        margin: 0 0 8px 0;
         font-size: 11px;
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--muted);
       }
-      .stat-grid {
+      .kv {
         display: grid;
         grid-template-columns: 1fr auto;
         gap: 4px 8px;
+        font-size: 11px;
       }
-      .stat-label {
+      .kv span:first-child {
         color: var(--muted);
       }
-      label.slider-row {
+      .slider-row {
         display: flex;
         flex-direction: column;
         gap: 4px;
+        margin-bottom: 8px;
       }
-      .row-btns {
+      .slider-row label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+      }
+      .btn-row {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
       }
       .stress-out {
+        margin-top: 6px;
         font-size: 11px;
         color: var(--muted);
+        white-space: pre-line;
       }
       @media (max-width: 768px) {
         .workspace {
           flex-direction: column;
         }
         .chart-area {
-          height: 55vh;
+          height: 58vh;
           flex: none;
         }
-        aside.side-panel {
+        .panel {
           width: 100%;
           border-left: none;
           border-top: 1px solid var(--border);
@@ -185,13 +179,13 @@
   </head>
   <body>
     <div class="app">
-      <header class="toolbar">
+      <header class="header">
         <strong>PulseChart</strong>
-        <select id="symbol-select" aria-label="Symbol">
+        <select id="symbol-select">
           <option value="BTC-USD">BTC-USD</option>
           <option value="ETH-USD">ETH-USD</option>
         </select>
-        <div class="row-btns" id="tf-group">
+        <div class="btn-row" id="tf-group">
           <button data-tf="1m" class="active">1m</button>
           <button data-tf="5m">5m</button>
           <button data-tf="15m">15m</button>
@@ -199,67 +193,56 @@
         </div>
         <button id="theme-btn">Light</button>
         <button id="fit-btn">Fit All</button>
-        <div class="spacer"></div>
-        <span id="health-pill" class="pill live">● Live (sim)</span>
+        <a href="./embed.html" style="color: var(--muted); text-decoration: none">IIFE</a>
+        <a href="./iframe.html" style="color: var(--muted); text-decoration: none">Iframe</a>
+        <span class="pill" id="health-pill">● Live (Sim)</span>
       </header>
 
-      <div class="workspace">
+      <main class="workspace">
         <div class="chart-area">
           <div id="chart"></div>
-          <div class="dev-counter" id="dev-counter">base: 0 | overlay: 0</div>
+          <div class="dev-counter" id="dev-counter">base: 0 | overlay: 0 | res: 0</div>
         </div>
 
-        <aside class="side-panel">
-          <div class="section">
+        <aside class="panel">
+          <section class="section">
             <h3>Feed Stats</h3>
-            <div class="stat-grid" id="stats-grid">
-              <span class="stat-label">received</span><span id="st-received">0</span>
-              <span class="stat-label">duplicates</span><span id="st-duplicates">0</span>
-              <span class="stat-label">late</span><span id="st-late">0</span>
-              <span class="stat-label">invalid</span><span id="st-invalid">0</span>
-              <span class="stat-label">tooOld</span><span id="st-tooOld">0</span>
-              <span class="stat-label">gapsOpened</span><span id="st-gapsOpened">0</span>
-              <span class="stat-label">gapsFilled</span><span id="st-gapsFilled">0</span>
-              <span class="stat-label">backfilledBars</span><span id="st-backfilledBars">0</span>
-            </div>
-          </div>
+            <div class="kv" id="stats-kv"></div>
+          </section>
 
-          <div class="section">
+          <section class="section">
+            <h3>Resources &amp; Frames</h3>
+            <div class="kv" id="res-kv"></div>
+          </section>
+
+          <section class="section">
             <h3>Chaos Controls</h3>
-            <label class="slider-row">
-              <span>Duplicate %: <strong id="dup-val">0%</strong></span>
+            <div class="slider-row">
+              <label>Duplicate % <strong id="dup-val">0%</strong></label>
               <input id="dup-slider" type="range" min="0" max="50" value="0" />
-            </label>
-            <label class="slider-row">
-              <span>Out-of-order %: <strong id="ooo-val">0%</strong></span>
+            </div>
+            <div class="slider-row">
+              <label>Out-of-order % <strong id="ooo-val">0%</strong></label>
               <input id="ooo-slider" type="range" min="0" max="50" value="0" />
-            </label>
-            <div class="row-btns">
+            </div>
+            <div class="btn-row">
               <button id="drop-min-btn">Drop a minute</button>
-              <button id="kill-conn-btn" class="danger">Kill connection</button>
+              <button id="kill-conn-btn">Kill connection</button>
             </div>
-          </div>
+          </section>
 
-          <div class="section">
-            <h3>Lifecycle &amp; Hygiene</h3>
-            <div class="stat-grid">
-              <span class="stat-label">listeners</span><span id="res-listeners">0</span>
-              <span class="stat-label">timers</span><span id="res-timers">0</span>
-              <span class="stat-label">rafs</span><span id="res-rafs">0</span>
-              <span class="stat-label">observers</span><span id="res-observers">0</span>
-              <span class="stat-label">total</span><strong id="res-total">0</strong>
-            </div>
-            <div class="row-btns">
-              <button id="destroy-btn" class="danger">Destroy</button>
+          <section class="section">
+            <h3>Lifecycle Proof</h3>
+            <div class="btn-row">
+              <button id="destroy-btn">Destroy</button>
               <button id="recreate-btn">Recreate</button>
               <button id="stress-btn">Stress: create/destroy ×100</button>
             </div>
             <div class="stress-out" id="stress-out"></div>
-          </div>
+          </section>
         </aside>
-      </div>
+      </main>
     </div>
-
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

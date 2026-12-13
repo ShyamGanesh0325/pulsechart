@@ -1,195 +1,211 @@
-// Demo application bootstrap: mounts chart, WS/simulated feed, chaos controls, and lifecycle checks.
+// Demo application bootstrap: mounts chart, WS/simulated feed, chaos panel, and lifecycle proof.
 
 import {
   __debugActiveResources,
   createChart,
   type ChartApi,
   type ConnectionState,
+  type FeedStats,
   type ThemeMode,
 } from '../src/index';
-import type { FeedClient } from './simulated-feed';
+import { SimulatedFeed } from './simulated-feed';
+import type { FeedClient } from './ws-feed';
 import { WsFeed } from './ws-feed';
 
-const chartContainer = document.getElementById('chart')!;
-const devCounter = document.getElementById('dev-counter')!;
+const chartEl = document.getElementById('chart')!;
+const devCounterEl = document.getElementById('dev-counter')!;
+const healthPillEl = document.getElementById('health-pill')!;
+const statsKvEl = document.getElementById('stats-kv')!;
+const resKvEl = document.getElementById('res-kv')!;
 const symbolSelect = document.getElementById('symbol-select') as HTMLSelectElement;
 const themeBtn = document.getElementById('theme-btn') as HTMLButtonElement;
 const fitBtn = document.getElementById('fit-btn') as HTMLButtonElement;
-const healthPill = document.getElementById('health-pill')!;
-
 const dupSlider = document.getElementById('dup-slider') as HTMLInputElement;
 const oooSlider = document.getElementById('ooo-slider') as HTMLInputElement;
 const dupVal = document.getElementById('dup-val')!;
 const oooVal = document.getElementById('ooo-val')!;
 const dropMinBtn = document.getElementById('drop-min-btn') as HTMLButtonElement;
 const killConnBtn = document.getElementById('kill-conn-btn') as HTMLButtonElement;
-
 const destroyBtn = document.getElementById('destroy-btn') as HTMLButtonElement;
 const recreateBtn = document.getElementById('recreate-btn') as HTMLButtonElement;
 const stressBtn = document.getElementById('stress-btn') as HTMLButtonElement;
 const stressOut = document.getElementById('stress-out')!;
+const tfButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-tf]'));
 
-const statEls = {
-  received: document.getElementById('st-received')!,
-  duplicates: document.getElementById('st-duplicates')!,
-  late: document.getElementById('st-late')!,
-  invalid: document.getElementById('st-invalid')!,
-  tooOld: document.getElementById('st-tooOld')!,
-  gapsOpened: document.getElementById('st-gapsOpened')!,
-  gapsFilled: document.getElementById('st-gapsFilled')!,
-  backfilledBars: document.getElementById('st-backfilledBars')!,
-};
-
-const resEls = {
-  listeners: document.getElementById('res-listeners')!,
-  timers: document.getElementById('res-timers')!,
-  rafs: document.getElementById('res-rafs')!,
-  observers: document.getElementById('res-observers')!,
-  total: document.getElementById('res-total')!,
-};
-
-let theme: ThemeMode = 'dark';
-let timeframe = '1m';
-let symbol = symbolSelect.value;
 let chart: ChartApi | null = null;
 let feed: FeedClient | null = null;
-let lastTickWall = Date.now();
-let connMode: 'ws' | 'simulated' = 'ws';
+let feedMode: 'WS' | 'Sim' = 'WS';
 let connState: ConnectionState = 'connected';
-
-function updateHealthPill(): void {
-  const modeTag = connMode === 'simulated' ? ' (sim)' : ' (ws)';
-  if (connState === 'reconnecting') {
-    healthPill.className = 'pill reconnecting';
-    healthPill.textContent = `○ Reconnecting${modeTag}`;
-    return;
-  }
-  const staleSec = Math.floor((Date.now() - lastTickWall) / 1000);
-  if (staleSec > 3) {
-    healthPill.className = 'pill stale';
-    healthPill.textContent = `◐ Stale ${staleSec}s${modeTag}`;
-    return;
-  }
-  healthPill.className = 'pill live';
-  healthPill.textContent = `● Live${modeTag}`;
-}
-
-function renderStats(): void {
-  if (chart) {
-    const s = chart.getStats();
-    statEls.received.textContent = String(s.received);
-    statEls.duplicates.textContent = String(s.duplicates);
-    statEls.late.textContent = String(s.late);
-    statEls.invalid.textContent = String(s.invalid);
-    statEls.tooOld.textContent = String(s.tooOld);
-    statEls.gapsOpened.textContent = String(s.gapsOpened);
-    statEls.gapsFilled.textContent = String(s.gapsFilled);
-    statEls.backfilledBars.textContent = String(s.backfilledBars);
-
-    const fc = chart.getFrameCounts();
-    devCounter.textContent = `base: ${fc.base} | overlay: ${fc.overlay}`;
-  }
-
-  const r = __debugActiveResources();
-  resEls.listeners.textContent = String(r.listeners);
-  resEls.timers.textContent = String(r.timers);
-  resEls.rafs.textContent = String(r.rafs);
-  resEls.observers.textContent = String(r.observers);
-  resEls.total.textContent = String(r.total);
-}
+let currentSymbol = symbolSelect.value;
+let currentTf = '1m';
+let currentTheme: ThemeMode = 'dark';
+let lastTickWall = 0;
 
 function mountChart(): void {
   if (chart) return;
-  chart = createChart(chartContainer, {
-    theme,
+  chart = createChart(chartEl, {
+    theme: currentTheme,
     baseInterval: 60_000,
+    staleAfterMs: 3000,
   });
-  chart.setTimeframe(timeframe);
-  chart.on('stats', () => {
-    lastTickWall = Date.now();
-  });
+  chart.setSeries({ symbol: currentSymbol });
+  chart.setTimeframe(currentTf);
+  chart.on('stats', renderStats);
+}
 
-  const wsFeed = new WsFeed(chart, symbol);
-  wsFeed.onStatusChange((mode, state) => {
-    connMode = mode;
-    connState = state;
-    updateHealthPill();
-  });
-  wsFeed.setChaos({
+function startFeed(): void {
+  feed?.destroy();
+  feedMode = 'WS';
+
+  const handlers = {
+    onHistory: (bars: Parameters<ChartApi['setHistory']>[0]) => {
+      chart?.setHistory(bars);
+      lastTickWall = Date.now();
+    },
+    onBackfill: (bars: Parameters<ChartApi['mergeHistory']>[0]) => {
+      chart?.mergeHistory(bars);
+    },
+    onTick: (tick: Parameters<ChartApi['pushTick']>[0]) => {
+      chart?.pushTick(tick);
+      lastTickWall = Date.now();
+    },
+    onConnectionState: (state: ConnectionState) => {
+      connState = state;
+      chart?.setConnectionState(state);
+      updateHealthPill();
+    },
+    onFallback: () => {
+      feedMode = 'Sim';
+      const sim = new SimulatedFeed(handlers);
+      sim.setChaos({
+        duplicatePct: Number(dupSlider.value),
+        outOfOrderPct: Number(oooSlider.value),
+      });
+      feed = sim;
+      sim.start(currentSymbol);
+      updateHealthPill();
+    },
+  };
+
+  const ws = new WsFeed(handlers);
+  ws.setChaos({
     duplicatePct: Number(dupSlider.value),
     outOfOrderPct: Number(oooSlider.value),
   });
-  feed = wsFeed;
-  feed.start();
-  renderStats();
+  feed = ws;
+  ws.start(currentSymbol);
 }
 
-function destroyChart(): void {
-  feed?.destroy();
-  feed = null;
-  chart?.destroy();
-  chart = null;
-  renderStats();
+function renderStats(stats: FeedStats): void {
+  const entries: Array<[string, number]> = [
+    ['received', stats.received],
+    ['duplicates', stats.duplicates],
+    ['late', stats.late],
+    ['invalid', stats.invalid],
+    ['tooOld', stats.tooOld],
+    ['gapsOpened', stats.gapsOpened],
+    ['gapsFilled', stats.gapsFilled],
+    ['backfilledBars', stats.backfilledBars],
+  ];
+  statsKvEl.innerHTML = entries
+    .map(([k, v]) => `<span>${k}</span><strong>${v}</strong>`)
+    .join('');
+}
+
+function updateHealthPill(): void {
+  healthPillEl.classList.remove('stale', 'reconnecting');
+  if (connState === 'reconnecting') {
+    healthPillEl.classList.add('reconnecting');
+    healthPillEl.textContent = `○ Reconnecting (${feedMode})`;
+    return;
+  }
+  if (connState === 'disconnected') {
+    healthPillEl.classList.add('reconnecting');
+    healthPillEl.textContent = `○ Disconnected (${feedMode})`;
+    return;
+  }
+  const staleSec = lastTickWall > 0 ? Math.floor((Date.now() - lastTickWall) / 1000) : 0;
+  if (staleSec > 3) {
+    healthPillEl.classList.add('stale');
+    healthPillEl.textContent = `◐ Stale ${staleSec}s (${feedMode})`;
+  } else {
+    healthPillEl.textContent = `● Live (${feedMode})`;
+  }
+}
+
+function updateResourceDisplay(): void {
+  const res = __debugActiveResources();
+  const counts = chart ? chart.getFrameCounts() : { base: 0, overlay: 0 };
+  devCounterEl.textContent = `base: ${counts.base} | overlay: ${counts.overlay} | res: ${res.total}`;
+  resKvEl.innerHTML = [
+    ['listeners', res.listeners],
+    ['timers', res.timers],
+    ['rafs', res.rafs],
+    ['observers', res.observers],
+    ['total', res.total],
+    ['baseFrames', counts.base],
+    ['overlayFrames', counts.overlay],
+  ]
+    .map(([k, v]) => `<span>${k}</span><strong>${v}</strong>`)
+    .join('');
+  updateHealthPill();
 }
 
 mountChart();
-
-window.setInterval(() => {
-  updateHealthPill();
-  renderStats();
-}, 250);
+startFeed();
+if (chart) renderStats(chart.getStats());
+window.setInterval(updateResourceDisplay, 250);
 
 symbolSelect.addEventListener('change', () => {
-  symbol = symbolSelect.value;
-  feed?.setSymbol(symbol);
+  currentSymbol = symbolSelect.value;
+  chart?.setSeries({ symbol: currentSymbol });
+  feed?.setSymbol(currentSymbol);
 });
 
-const tfButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#tf-group [data-tf]'));
 tfButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
-    timeframe = btn.dataset.tf!;
-    chart?.setTimeframe(timeframe);
+    currentTf = btn.dataset.tf!;
+    chart?.setTimeframe(currentTf);
     tfButtons.forEach((b) => b.classList.toggle('active', b === btn));
   });
 });
 
 themeBtn.addEventListener('click', () => {
-  theme = theme === 'dark' ? 'light' : 'dark';
-  document.body.classList.toggle('light', theme === 'light');
-  chart?.setTheme(theme);
-  themeBtn.textContent = theme === 'dark' ? 'Light' : 'Dark';
+  currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+  document.body.classList.toggle('light', currentTheme === 'light');
+  chart?.setTheme(currentTheme);
+  themeBtn.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
 });
 
 fitBtn.addEventListener('click', () => {
   chart?.fitAll();
 });
 
-dupSlider.addEventListener('input', () => {
-  const v = Number(dupSlider.value);
-  dupVal.textContent = `${v}%`;
-  feed?.setChaos({ duplicatePct: v });
-});
+const syncChaos = () => {
+  const duplicatePct = Number(dupSlider.value);
+  const outOfOrderPct = Number(oooSlider.value);
+  dupVal.textContent = `${duplicatePct}%`;
+  oooVal.textContent = `${outOfOrderPct}%`;
+  feed?.setChaos({ duplicatePct, outOfOrderPct });
+};
+dupSlider.addEventListener('input', syncChaos);
+oooSlider.addEventListener('input', syncChaos);
 
-oooSlider.addEventListener('input', () => {
-  const v = Number(oooSlider.value);
-  oooVal.textContent = `${v}%`;
-  feed?.setChaos({ outOfOrderPct: v });
-});
-
-dropMinBtn.addEventListener('click', () => {
-  feed?.dropMinute();
-});
-
-killConnBtn.addEventListener('click', () => {
-  feed?.killConnection();
-});
+dropMinBtn.addEventListener('click', () => feed?.dropMinute());
+killConnBtn.addEventListener('click', () => feed?.killConnection());
 
 destroyBtn.addEventListener('click', () => {
-  destroyChart();
+  if (!chart) return;
+  chart.destroy();
+  chart = null;
+  updateResourceDisplay();
 });
 
 recreateBtn.addEventListener('click', () => {
+  if (chart) return;
   mountChart();
+  startFeed();
+  updateResourceDisplay();
 });
 
 stressBtn.addEventListener('click', () => {
@@ -202,15 +218,13 @@ stressBtn.addEventListener('click', () => {
   document.body.appendChild(host);
 
   for (let i = 0; i < 100; i++) {
-    const c = createChart(host, { theme: 'dark' });
-    c.setHistory([
-      { time: 1_700_000_000_000, open: 100, high: 102, low: 99, close: 101, volume: 10 },
-    ]);
+    const c = createChart(host);
+    c.setHistory([{ time: 0, open: 100, high: 101, low: 99, close: 100, volume: 1 }]);
     c.destroy();
   }
 
   host.remove();
   const after = __debugActiveResources().total;
-  stressOut.textContent = `Stress ×100 done — resources before: ${before}, after: ${after}`;
-  renderStats();
+  stressOut.textContent = `Stress ×100 complete:\nresources before: ${before}, after: ${after}`;
+  updateResourceDisplay();
 });

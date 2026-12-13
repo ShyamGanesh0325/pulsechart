@@ -1,226 +1,185 @@
 // In-browser simulated tick and chaos feed for static demo usage without a server.
 
-import type { Bar, ChartApi, ConnectionState } from '../src/index';
+import type { Bar, Tick } from '../src/index';
+import type { ChaosConfig, FeedClient, FeedHandlers } from './ws-feed';
 
-export interface ChaosConfig {
-  duplicatePct: number;
-  outOfOrderPct: number;
-}
-
-export interface FeedClient {
-  readonly mode: 'ws' | 'simulated';
-  start(): void;
-  setSymbol(symbol: string): void;
-  setChaos(chaos: Partial<ChaosConfig>): void;
-  dropMinute(): void;
-  killConnection(): void;
-  destroy(): void;
-  onStatusChange?(cb: (mode: 'ws' | 'simulated', state: ConnectionState) => void): void;
-}
-
-const MIN = 60_000;
-
-const SYMBOLS: Record<string, { basePrice: number; step: number }> = {
-  'BTC-USD': { basePrice: 42_500, step: 35 },
-  'ETH-USD': { basePrice: 2_350, step: 3.2 },
+const MIN_MS = 60_000;
+const SYMBOL_BASE: Record<string, number> = {
+  'BTC-USD': 42_500,
+  'ETH-USD': 2_450,
 };
 
-function seededRand(symbol: string, bucketIdx: number, salt = 0): number {
-  let h = 2166136261 ^ salt;
+function hashInt(n: number): number {
+  let x = n | 0;
+  x = ((x >>> 16) ^ x) * 0x45d9f3b;
+  x = ((x >>> 16) ^ x) * 0x45d9f3b;
+  x = (x >>> 16) ^ x;
+  return (x >>> 0) / 0x100000000;
+}
+
+function symbolSeed(symbol: string): number {
+  let h = 2166136261;
   for (let i = 0; i < symbol.length; i++) {
     h ^= symbol.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  h ^= bucketIdx & 0xffffffff;
-  h = Math.imul(h, 16777619);
-  h ^= (bucketIdx / 0x100000000) | 0;
-  h = Math.imul(h, 16777619);
-  return ((h >>> 0) % 1_000_000) / 1_000_000;
+  return h | 0;
 }
 
-function generateBar(symbol: string, bucketTime: number): Bar {
-  const cfg = SYMBOLS[symbol] ?? SYMBOLS['BTC-USD'];
-  const idx = Math.floor(bucketTime / MIN);
-  const drift =
-    Math.sin(idx * 0.03) * cfg.step * 8 +
-    Math.cos(idx * 0.007) * cfg.step * 14;
-  const r1 = seededRand(symbol, idx, 1) - 0.5;
-  const r2 = seededRand(symbol, idx, 2) - 0.5;
-  const r3 = seededRand(symbol, idx, 3);
-  const r4 = seededRand(symbol, idx, 4);
-
-  const open = Math.max(1, cfg.basePrice + drift + r1 * cfg.step);
-  const close = Math.max(1, cfg.basePrice + drift + r2 * cfg.step);
-  const high = Math.max(open, close) + r3 * cfg.step * 0.8;
-  const low = Math.max(0.5, Math.min(open, close) - r4 * cfg.step * 0.8);
-  const volume = 5 + seededRand(symbol, idx, 5) * 45;
-
-  return {
-    time: bucketTime,
-    open: Number(open.toFixed(2)),
-    high: Number(high.toFixed(2)),
-    low: Number(low.toFixed(2)),
-    close: Number(close.toFixed(2)),
-    volume: Number(volume.toFixed(2)),
-  };
+function priceAt(symbol: string, tMs: number): number {
+  const base = SYMBOL_BASE[symbol] ?? 1000;
+  const seed = symbolSeed(symbol);
+  const mins = tMs / MIN_MS;
+  const wave =
+    Math.sin(mins * 0.015 + (seed & 0xff)) * (base * 0.012) +
+    Math.sin(mins * 0.07 + ((seed >>> 8) & 0xff)) * (base * 0.004) +
+    Math.cos(mins * 0.23) * (base * 0.0015);
+  const secBucket = Math.floor(tMs / 1000);
+  const noise = (hashInt(seed ^ secBucket) - 0.5) * (base * 0.0008);
+  return Math.max(1, Number((base + wave + noise).toFixed(2)));
 }
 
-export function generateSimulatedHistory(symbol: string, fromMs: number, toMs: number): Bar[] {
-  const start = Math.floor(fromMs / MIN) * MIN;
-  const end = Math.floor(toMs / MIN) * MIN;
-  const bars: Bar[] = [];
-  for (let t = start; t <= end; t += MIN) {
-    bars.push(generateBar(symbol, t));
-  }
-  return bars;
+function generateBar(symbol: string, bucketMs: number): Bar {
+  const seed = symbolSeed(symbol) ^ (Math.floor(bucketMs / MIN_MS) | 0);
+  const open = priceAt(symbol, bucketMs);
+  const close = priceAt(symbol, bucketMs + MIN_MS - 1000);
+  const p1 = priceAt(symbol, bucketMs + 15_000);
+  const p2 = priceAt(symbol, bucketMs + 40_000);
+  const high = Number((Math.max(open, close, p1, p2) * (1 + hashInt(seed + 1) * 0.0006)).toFixed(2));
+  const low = Number((Math.min(open, close, p1, p2) * (1 - hashInt(seed + 2) * 0.0006)).toFixed(2));
+  const volume = Number((5 + hashInt(seed + 3) * 45).toFixed(2));
+  return { time: bucketMs, open, high, low, close, volume };
 }
 
 export class SimulatedFeed implements FeedClient {
-  readonly mode = 'simulated' as const;
-
-  #chart: ChartApi;
-  #symbol: string;
-  #duplicatePct = 0;
-  #outOfOrderPct = 0;
-  #dropUntilBucket = -1;
-  #lastBarTime = 0;
-  #disconnected = false;
-  #destroyed = false;
+  #handlers: FeedHandlers;
+  #symbol = 'BTC-USD';
+  #chaos: ChaosConfig = { duplicatePct: 0, outOfOrderPct: 0 };
+  #droppedMinuteBucket = -1;
+  #intervalId: number | null = null;
+  #timers = new Set<number>();
   #seq = 0;
+  #lastBarTime = 0;
+  #destroyed = false;
 
-  #tickTimer: number | null = null;
-  #pendingTimers = new Set<number>();
-  #statusCb?: (mode: 'ws' | 'simulated', state: ConnectionState) => void;
+  constructor(handlers: FeedHandlers) {
+    this.#handlers = handlers;
+  }
 
-  constructor(chart: ChartApi, symbol = 'BTC-USD') {
-    this.#chart = chart;
+  async start(symbol: string): Promise<void> {
     this.#symbol = symbol;
-  }
-
-  onStatusChange(cb: (mode: 'ws' | 'simulated', state: ConnectionState) => void): void {
-    this.#statusCb = cb;
-  }
-
-  start(): void {
-    if (this.#destroyed) return;
-    this.#loadInitialHistory();
-    this.#chart.setConnectionState('connected');
-    this.#statusCb?.('simulated', 'connected');
-
-    if (this.#tickTimer === null) {
-      this.#tickTimer = window.setInterval(() => this.#onTickInterval(), 1000);
-    }
-  }
-
-  setSymbol(symbol: string): void {
-    this.#symbol = symbol;
-    this.#chart.setSeries({ symbol });
-    this.#loadInitialHistory();
-  }
-
-  setChaos(chaos: Partial<ChaosConfig>): void {
-    if (chaos.duplicatePct !== undefined) {
-      this.#duplicatePct = Math.max(0, Math.min(100, chaos.duplicatePct));
-    }
-    if (chaos.outOfOrderPct !== undefined) {
-      this.#outOfOrderPct = Math.max(0, Math.min(100, chaos.outOfOrderPct));
-    }
-  }
-
-  dropMinute(): void {
-    this.#dropUntilBucket = Math.floor(Date.now() / MIN) * MIN + MIN;
-  }
-
-  killConnection(): void {
-    if (this.#destroyed || this.#disconnected) return;
-    this.#disconnected = true;
-    this.#chart.setConnectionState('reconnecting');
-    this.#statusCb?.('simulated', 'reconnecting');
-
-    const reconnectDelay = 1200 + Math.random() * 1000;
-    const id = window.setTimeout(() => {
-      this.#pendingTimers.delete(id);
-      if (this.#destroyed) return;
-      this.#disconnected = false;
-      const now = Date.now();
-      const backfill = generateSimulatedHistory(
-        this.#symbol,
-        this.#lastBarTime || now - 10 * MIN,
-        now,
-      );
-      this.#chart.mergeHistory(backfill);
-      if (backfill.length > 0) {
-        this.#lastBarTime = backfill[backfill.length - 1].time;
-      }
-      this.#chart.setConnectionState('connected');
-      this.#statusCb?.('simulated', 'connected');
-    }, reconnectDelay);
-    this.#pendingTimers.add(id);
-  }
-
-  destroy(): void {
-    if (this.#destroyed) return;
-    this.#destroyed = true;
-    if (this.#tickTimer !== null) {
-      window.clearInterval(this.#tickTimer);
-      this.#tickTimer = null;
-    }
-    for (const id of this.#pendingTimers) {
-      window.clearTimeout(id);
-    }
-    this.#pendingTimers.clear();
-  }
-
-  #loadInitialHistory(): void {
+    this.#handlers.onConnectionState('connected');
     const now = Date.now();
-    const bars = generateSimulatedHistory(this.#symbol, now - 1999 * MIN, now);
-    this.#chart.setSeries({ symbol: this.#symbol });
-    this.#chart.setHistory(bars);
+    const bars = await this.fetchHistory(symbol, now - 1500 * MIN_MS, now);
+    if (this.#destroyed) return;
     if (bars.length > 0) {
       this.#lastBarTime = bars[bars.length - 1].time;
     }
+    this.#handlers.onHistory(bars);
+    this.#startTickLoop();
   }
 
-  #onTickInterval(): void {
-    if (this.#destroyed || this.#disconnected) return;
+  async setSymbol(symbol: string): Promise<void> {
+    this.#symbol = symbol;
     const now = Date.now();
-    const bucket = Math.floor(now / MIN) * MIN;
-    if (this.#dropUntilBucket === bucket) return;
-
-    const bar = generateBar(this.#symbol, bucket);
-    const jitter = (Math.random() - 0.5) * (bar.high - bar.low);
-    const tick = {
-      t: now,
-      price: Number(Math.max(0.5, bar.close + jitter).toFixed(2)),
-      size: Number((0.1 + Math.random() * 2.5).toFixed(3)),
-      id: `sim-${this.#symbol}-${++this.#seq}`,
-    };
-
-    const deliver = () => {
-      if (this.#destroyed || this.#disconnected) return;
-      this.#chart.pushTick(tick);
-      if (bucket > this.#lastBarTime) {
-        this.#lastBarTime = bucket;
-      }
-    };
-
-    if (Math.random() * 100 < this.#outOfOrderPct) {
-      const delayMs = 2_000 + Math.random() * 88_000;
-      const id = window.setTimeout(() => {
-        this.#pendingTimers.delete(id);
-        deliver();
-      }, delayMs);
-      this.#pendingTimers.add(id);
-    } else {
-      deliver();
+    const bars = await this.fetchHistory(symbol, now - 1500 * MIN_MS, now);
+    if (this.#destroyed) return;
+    if (bars.length > 0) {
+      this.#lastBarTime = bars[bars.length - 1].time;
     }
+    this.#handlers.onHistory(bars);
+  }
 
-    if (Math.random() * 100 < this.#duplicatePct) {
-      const dupId = window.setTimeout(() => {
-        this.#pendingTimers.delete(dupId);
-        deliver();
-      }, 80);
-      this.#pendingTimers.add(dupId);
+  setChaos(chaos: ChaosConfig): void {
+    this.#chaos = { ...chaos };
+  }
+
+  dropMinute(): void {
+    this.#droppedMinuteBucket = Math.floor(Date.now() / MIN_MS) * MIN_MS + MIN_MS;
+  }
+
+  killConnection(): void {
+    if (this.#destroyed) return;
+    this.#stopTickLoop();
+    this.#handlers.onConnectionState('reconnecting');
+
+    const disconnectAt = this.#lastBarTime || Date.now() - 5 * MIN_MS;
+    const timer = window.setTimeout(async () => {
+      this.#timers.delete(timer);
+      if (this.#destroyed) return;
+      const bars = await this.fetchHistory(this.#symbol, disconnectAt, Date.now());
+      if (this.#destroyed) return;
+      if (bars.length > 0) {
+        this.#lastBarTime = bars[bars.length - 1].time;
+        this.#handlers.onBackfill(bars);
+      }
+      this.#handlers.onConnectionState('connected');
+      this.#startTickLoop();
+    }, 1500);
+    this.#timers.add(timer);
+  }
+
+  async fetchHistory(symbol: string, from: number, to: number): Promise<Bar[]> {
+    const fromBucket = Math.floor(from / MIN_MS) * MIN_MS;
+    const toBucket = Math.floor(to / MIN_MS) * MIN_MS;
+    const bars: Bar[] = [];
+    for (let b = fromBucket; b <= toBucket && bars.length < 10_000; b += MIN_MS) {
+      bars.push(generateBar(symbol, b));
+    }
+    return bars;
+  }
+
+  destroy(): void {
+    this.#destroyed = true;
+    this.#stopTickLoop();
+    for (const id of this.#timers) {
+      window.clearTimeout(id);
+    }
+    this.#timers.clear();
+  }
+
+  #startTickLoop(): void {
+    this.#stopTickLoop();
+    this.#intervalId = window.setInterval(() => {
+      if (this.#destroyed) return;
+      const now = Date.now();
+      const bucket = Math.floor(now / MIN_MS) * MIN_MS;
+      if (bucket === this.#droppedMinuteBucket) return;
+
+      this.#seq++;
+      const tick: Tick = {
+        t: now,
+        price: priceAt(this.#symbol, now),
+        size: Number((0.1 + Math.random() * 2.5).toFixed(4)),
+        id: `sim-${this.#seq}`,
+      };
+      this.#lastBarTime = Math.max(this.#lastBarTime, bucket);
+
+      if (Math.random() * 100 < this.#chaos.outOfOrderPct) {
+        const delay = 2000 + Math.random() * 88_000;
+        const id = window.setTimeout(() => {
+          this.#timers.delete(id);
+          if (!this.#destroyed) this.#handlers.onTick(tick);
+        }, delay);
+        this.#timers.add(id);
+      } else {
+        this.#handlers.onTick(tick);
+      }
+
+      if (Math.random() * 100 < this.#chaos.duplicatePct) {
+        const id = window.setTimeout(() => {
+          this.#timers.delete(id);
+          if (!this.#destroyed) this.#handlers.onTick(tick);
+        }, 150 + Math.random() * 450);
+        this.#timers.add(id);
+      }
+    }, 1000);
+  }
+
+  #stopTickLoop(): void {
+    if (this.#intervalId !== null) {
+      window.clearInterval(this.#intervalId);
+      this.#intervalId = null;
     }
   }
 }

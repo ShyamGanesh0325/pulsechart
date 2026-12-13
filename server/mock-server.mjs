@@ -1,66 +1,58 @@
-// Mock WebSocket and HTTP history server with deterministic seeded generator and chaos injection.
+// Mock WebSocket and HTTP history server with chaos injection controls.
 
 import http from 'node:http';
+import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 
-const PORT = Number(process.env.PORT || 8080);
-const MIN = 60_000;
+const PORT = Number(process.env.PORT) || 8787;
+const MIN_MS = 60_000;
 
-const SYMBOLS = {
-  'BTC-USD': { basePrice: 42_500, step: 35 },
-  'ETH-USD': { basePrice: 2_350, step: 3.2 },
+const SYMBOL_BASE = {
+  'BTC-USD': 42_500,
+  'ETH-USD': 2_450,
 };
 
-/** Deterministic hash in [0, 1) from symbol and minute index so history and live match. */
-function seededRand(symbol, bucketIdx, salt = 0) {
-  let h = 2166136261 ^ salt;
+function hashInt(n) {
+  let x = n | 0;
+  x = ((x >>> 16) ^ x) * 0x45d9f3b;
+  x = ((x >>> 16) ^ x) * 0x45d9f3b;
+  x = (x >>> 16) ^ x;
+  return (x >>> 0) / 0x100000000;
+}
+
+function symbolSeed(symbol) {
+  let h = 2166136261;
   for (let i = 0; i < symbol.length; i++) {
     h ^= symbol.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  h ^= bucketIdx & 0xffffffff;
-  h = Math.imul(h, 16777619);
-  h ^= (bucketIdx / 0x100000000) | 0;
-  h = Math.imul(h, 16777619);
-  return ((h >>> 0) % 1_000_000) / 1_000_000;
+  return h | 0;
 }
 
-function generateBar(symbol, bucketTime) {
-  const cfg = SYMBOLS[symbol] || SYMBOLS['BTC-USD'];
-  const idx = Math.floor(bucketTime / MIN);
-  // Smooth deterministic walk anchored around basePrice
-  const drift =
-    Math.sin(idx * 0.03) * cfg.step * 8 +
-    Math.cos(idx * 0.007) * cfg.step * 14;
-  const r1 = seededRand(symbol, idx, 1) - 0.5;
-  const r2 = seededRand(symbol, idx, 2) - 0.5;
-  const r3 = seededRand(symbol, idx, 3);
-  const r4 = seededRand(symbol, idx, 4);
-
-  const open = Math.max(1, cfg.basePrice + drift + r1 * cfg.step);
-  const close = Math.max(1, cfg.basePrice + drift + r2 * cfg.step);
-  const high = Math.max(open, close) + r3 * cfg.step * 0.8;
-  const low = Math.max(0.5, Math.min(open, close) - r4 * cfg.step * 0.8);
-  const volume = 5 + seededRand(symbol, idx, 5) * 45;
-
-  return {
-    time: bucketTime,
-    open: Number(open.toFixed(2)),
-    high: Number(high.toFixed(2)),
-    low: Number(low.toFixed(2)),
-    close: Number(close.toFixed(2)),
-    volume: Number(volume.toFixed(2)),
-  };
+/** Deterministic price curve so history and live ticks stay consistent. */
+function priceAt(symbol, tMs) {
+  const base = SYMBOL_BASE[symbol] ?? 1000;
+  const seed = symbolSeed(symbol);
+  const mins = tMs / MIN_MS;
+  const wave =
+    Math.sin(mins * 0.015 + (seed & 0xff)) * (base * 0.012) +
+    Math.sin(mins * 0.07 + ((seed >>> 8) & 0xff)) * (base * 0.004) +
+    Math.cos(mins * 0.23) * (base * 0.0015);
+  const secBucket = Math.floor(tMs / 1000);
+  const noise = (hashInt(seed ^ secBucket) - 0.5) * (base * 0.0008);
+  return Math.max(1, Number((base + wave + noise).toFixed(2)));
 }
 
-function generateHistory(symbol, fromMs, toMs) {
-  const start = Math.floor(fromMs / MIN) * MIN;
-  const end = Math.floor(toMs / MIN) * MIN;
-  const bars = [];
-  for (let t = start; t <= end; t += MIN) {
-    bars.push(generateBar(symbol, t));
-  }
-  return bars;
+function generateBar(symbol, bucketMs) {
+  const seed = symbolSeed(symbol) ^ (Math.floor(bucketMs / MIN_MS) | 0);
+  const open = priceAt(symbol, bucketMs);
+  const close = priceAt(symbol, bucketMs + MIN_MS - 1000);
+  const p1 = priceAt(symbol, bucketMs + 15_000);
+  const p2 = priceAt(symbol, bucketMs + 40_000);
+  const high = Number((Math.max(open, close, p1, p2) * (1 + hashInt(seed + 1) * 0.0006)).toFixed(2));
+  const low = Number((Math.min(open, close, p1, p2) * (1 - hashInt(seed + 2) * 0.0006)).toFixed(2));
+  const volume = Number((5 + hashInt(seed + 3) * 45).toFixed(2));
+  return { time: bucketMs, open, high, low, close, volume };
 }
 
 const server = http.createServer((req, res) => {
@@ -74,13 +66,21 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const url = new URL(req.url || '/', `http://localhost:${PORT}`);
+  const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
   if (req.method === 'GET' && url.pathname === '/history') {
     const symbol = url.searchParams.get('symbol') || 'BTC-USD';
     const now = Date.now();
-    const to = Number(url.searchParams.get('to') || now);
-    const from = Number(url.searchParams.get('from') || to - 500 * MIN);
-    const bars = generateHistory(symbol, from, to);
+    const toRaw = Number(url.searchParams.get('to')) || now;
+    const fromRaw = Number(url.searchParams.get('from')) || toRaw - 2000 * MIN_MS;
+
+    const fromBucket = Math.floor(fromRaw / MIN_MS) * MIN_MS;
+    const toBucket = Math.floor(toRaw / MIN_MS) * MIN_MS;
+
+    const bars = [];
+    for (let b = fromBucket; b <= toBucket && bars.length < 10_000; b += MIN_MS) {
+      bars.push(generateBar(symbol, b));
+    }
+
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ symbol, bars }));
     return;
@@ -91,105 +91,80 @@ const server = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server });
-const clients = new Set();
-
 let seq = 0;
 
 wss.on('connection', (ws) => {
-  const state = {
-    ws,
-    symbol: 'BTC-USD',
-    duplicatePct: 0,
-    outOfOrderPct: 0,
-    dropUntilBucket: -1,
-    timers: new Set(),
+  let symbol = 'BTC-USD';
+  let duplicatePct = 0;
+  let outOfOrderPct = 0;
+  let droppedMinuteBucket = -1;
+  const timers = new Set();
+
+  const schedule = (fn, ms) => {
+    const id = setTimeout(() => {
+      timers.delete(id);
+      if (ws.readyState === ws.OPEN) fn();
+    }, ms);
+    timers.add(id);
   };
-  clients.add(state);
+
+  const sendTick = (tick) => {
+    if (ws.readyState !== ws.OPEN) return;
+    ws.send(JSON.stringify({ type: 'tick', symbol, tick }));
+  };
+
+  const interval = setInterval(() => {
+    if (ws.readyState !== ws.OPEN) return;
+    const now = Date.now();
+    const bucket = Math.floor(now / MIN_MS) * MIN_MS;
+    if (bucket === droppedMinuteBucket) return;
+
+    seq++;
+    const tick = {
+      t: now,
+      price: priceAt(symbol, now),
+      size: Number((0.1 + Math.random() * 2.5).toFixed(4)),
+      id: `srv-${seq}`,
+    };
+
+    if (Math.random() * 100 < outOfOrderPct) {
+      const delay = 2000 + Math.random() * 88_000;
+      schedule(() => sendTick(tick), delay);
+    } else {
+      sendTick(tick);
+    }
+
+    if (Math.random() * 100 < duplicatePct) {
+      schedule(() => sendTick(tick), 150 + Math.random() * 450);
+    }
+  }, 1000);
 
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(String(raw));
       if (msg.type === 'subscribe' && typeof msg.symbol === 'string') {
-        state.symbol = msg.symbol;
+        symbol = msg.symbol;
       } else if (msg.type === 'chaos') {
-        if (typeof msg.duplicatePct === 'number') {
-          state.duplicatePct = Math.max(0, Math.min(100, msg.duplicatePct));
-        }
-        if (typeof msg.outOfOrderPct === 'number') {
-          state.outOfOrderPct = Math.max(0, Math.min(100, msg.outOfOrderPct));
-        }
+        if (typeof msg.duplicatePct === 'number') duplicatePct = msg.duplicatePct;
+        if (typeof msg.outOfOrderPct === 'number') outOfOrderPct = msg.outOfOrderPct;
         if (msg.dropMinute) {
-          const nextMinute = Math.floor(Date.now() / MIN) * MIN + MIN;
-          state.dropUntilBucket = nextMinute;
+          droppedMinuteBucket = Math.floor(Date.now() / MIN_MS) * MIN_MS + MIN_MS;
         }
         if (msg.disconnect) {
-          ws.close(4000, 'Chaos disconnect');
+          ws.close(1011, 'chaos disconnect');
         }
       }
     } catch {
-      // Ignore malformed client message
+      // Ignore malformed messages
     }
   });
 
   ws.on('close', () => {
-    for (const t of state.timers) {
-      clearTimeout(t);
-    }
-    state.timers.clear();
-    clients.delete(state);
+    clearInterval(interval);
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
   });
 });
-
-// Broadcast ~1/s ticks per subscribed client
-setInterval(() => {
-  const now = Date.now();
-  const bucket = Math.floor(now / MIN) * MIN;
-
-  for (const state of clients) {
-    if (state.ws.readyState !== 1) continue;
-    if (state.dropUntilBucket === bucket) {
-      // Suppress this full minute to create a real gap
-      continue;
-    }
-
-    const bar = generateBar(state.symbol, bucket);
-    const jitter = (Math.random() - 0.5) * (bar.high - bar.low);
-    const price = Number(Math.max(0.5, bar.close + jitter).toFixed(2));
-    const tick = {
-      type: 'tick',
-      symbol: state.symbol,
-      t: now,
-      price,
-      size: Number((0.1 + Math.random() * 2.5).toFixed(3)),
-      id: `${state.symbol}-${++seq}`,
-    };
-
-    const sendPayload = (payload) => {
-      if (state.ws.readyState === 1) {
-        state.ws.send(JSON.stringify(payload));
-      }
-    };
-
-    if (Math.random() * 100 < state.outOfOrderPct) {
-      const delayMs = 2_000 + Math.random() * 88_000;
-      const timer = setTimeout(() => {
-        state.timers.delete(timer);
-        sendPayload(tick);
-      }, delayMs);
-      state.timers.add(timer);
-    } else {
-      sendPayload(tick);
-    }
-
-    if (Math.random() * 100 < state.duplicatePct) {
-      const dupTimer = setTimeout(() => {
-        state.timers.delete(dupTimer);
-        sendPayload(tick);
-      }, 80);
-      state.timers.add(dupTimer);
-    }
-  }
-}, 1000);
 
 server.listen(PORT, () => {
   console.log(`PulseChart mock server listening on http://localhost:${PORT}`);

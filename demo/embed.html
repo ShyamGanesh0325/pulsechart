@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Plain <script> IIFE embed example using window.PulseChart.createChart -->
+<!-- Plain <script> IIFE usage example for PulseChart. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -10,47 +10,39 @@
       body {
         margin: 0;
         height: 100%;
-        background: #0b0f17;
+        background: #0d1117;
       }
-      #embed-chart {
+      #chart {
         width: 100%;
         height: 100%;
       }
     </style>
   </head>
   <body>
-    <div id="embed-chart"></div>
+    <div id="chart"></div>
     <script src="../dist/pulsechart.iife.js"></script>
     <script>
-      (function () {
-        var container = document.getElementById('embed-chart');
-        var chart = window.PulseChart.createChart(container, { theme: 'dark' });
-        chart.setSeries({ symbol: 'BTC-USD' });
-
-        var MIN = 60000;
-        var now = Math.floor(Date.now() / MIN) * MIN;
-        var bars = [];
-        var price = 42000;
-        for (var i = 0; i < 200; i++) {
-          var open = price;
-          var close = open + (Math.random() - 0.5) * 40;
-          bars.push({
-            time: now - (199 - i) * MIN,
-            open: open,
-            high: Math.max(open, close) + 15,
-            low: Math.min(open, close) - 15,
-            close: close,
-            volume: 10 + Math.random() * 20,
-          });
-          price = close;
-        }
-        chart.setHistory(bars);
-
-        setInterval(function () {
-          price += (Math.random() - 0.5) * 15;
-          chart.pushTick({ t: Date.now(), price: price, size: 1 });
-        }, 1000);
-      })();
+      const chart = window.PulseChart.createChart(document.getElementById('chart'), {
+        theme: 'dark',
+      });
+      chart.setSeries({ symbol: 'BTC-USD' });
+      const now = Math.floor(Date.now() / 60000) * 60000;
+      const bars = [];
+      let p = 42000;
+      for (let i = 0; i < 300; i++) {
+        const o = p;
+        const c = o + (Math.random() - 0.5) * 40;
+        bars.push({
+          time: now - (300 - i) * 60000,
+          open: o,
+          high: Math.max(o, c) + 15,
+          low: Math.min(o, c) - 15,
+          close: c,
+          volume: 10 + Math.random() * 20,
+        });
+        p = c;
+      }
+      chart.setHistory(bars);
     </script>
   </body>
 </html>
