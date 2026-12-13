@@ -5,8 +5,83 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PulseChart Demo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0b0f17;
+        color: #e5e7eb;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+      .app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        font-size: 12px;
+      }
+      .toolbar button {
+        background: #1f2937;
+        color: #f9fafb;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 4px;
+        padding: 4px 8px;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 12px;
+      }
+      .toolbar button.active {
+        background: #2563eb;
+        border-color: #3b82f6;
+      }
+      .chart-wrap {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+      }
+      #chart {
+        width: 100%;
+        height: 100%;
+      }
+      .dev-counter {
+        position: absolute;
+        top: 10px;
+        right: 76px;
+        padding: 4px 8px;
+        background: rgba(17, 24, 39, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 4px;
+        font-size: 11px;
+        pointer-events: none;
+      }
+    </style>
   </head>
   <body>
+    <div class="app">
+      <div class="toolbar">
+        <strong>PulseChart</strong>
+        <button data-tf="1m" class="active">1m</button>
+        <button data-tf="5m">5m</button>
+        <button data-tf="15m">15m</button>
+        <button data-tf="1h">1h</button>
+        <button id="theme-btn">Light</button>
+        <button id="fit-btn">Fit All</button>
+      </div>
+      <div class="chart-wrap">
+        <div id="chart"></div>
+        <div class="dev-counter" id="dev-counter">base: 0 | overlay: 0 | res: 0</div>
+      </div>
+    </div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

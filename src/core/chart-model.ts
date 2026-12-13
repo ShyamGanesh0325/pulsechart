@@ -302,6 +302,7 @@ export class ChartModel {
     height = this.#height,
     measureText: MeasureTextFn = DEFAULT_MEASURE_TEXT,
     now = Date.now(),
+    wallNow = Date.now(),
   ): BaseScene {
     this.#width = Math.max(1, width);
     this.#height = Math.max(1, height);
@@ -448,7 +449,7 @@ export class ChartModel {
         y: this.#priceScale.y(close),
         text: this.#priceScale.formatValue(close, decimals),
         stale: this.isStale(now),
-        countdown: formatCountdown(lastBarTime + tfMs - now),
+        countdown: formatCountdown(lastBarTime + tfMs - wallNow),
       };
     }
 
