@@ -8,6 +8,7 @@ export interface Bar {
   close: number;
   volume: number;
   version?: number;
+  symbol?: string;
 }
 
 export interface Tick {
@@ -15,6 +16,7 @@ export interface Tick {
   price: number;
   size: number;
   id?: string;
+  symbol?: string;
 }
 
 export const Provenance = {
@@ -38,6 +40,7 @@ export interface FeedStats {
   late: number;
   invalid: number;
   tooOld: number;
+  wrongSymbol: number;
   gapsOpened: number;
   gapsFilled: number;
   backfilledBars: number;

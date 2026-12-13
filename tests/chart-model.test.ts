@@ -62,7 +62,7 @@ describe('ChartModel', () => {
     const model = new ChartModel();
     const t0 = 1_700_000_100_000; // aligned to 5m (300_000ms)
     const bars: Bar[] = [];
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 180; i++) {
       bars.push({
         time: t0 + i * MIN,
         open: 100 + i,
@@ -76,7 +76,7 @@ describe('ChartModel', () => {
     model.setHistory(bars);
     model.setTimeframe('5m');
     const base = model.buildBaseScene(800, 400);
-    expect(base.candles.length / 7).toBe(12);
+    expect(base.candles.length / 7).toBe(36);
 
     model.setCrosshair(400, 200);
     const overlay = model.buildOverlayScene(800, 400);

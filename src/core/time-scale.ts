@@ -132,8 +132,8 @@ export class TimeScale {
     this.#newSinceDetached = 0;
   }
 
-  /** Switch timeframe keeping the time at plot centre fixed (or staying live if followingLive). */
-  switchTimeframe(newTfMs: number, lastTime?: number): void {
+  /** Switch timeframe keeping the time at plot centre fixed (or expanding sparse data to ~80% of plot). */
+  switchTimeframe(newTfMs: number, lastTime?: number, firstTime?: number): void {
     const centerX = this.#plotLeft + this.#plotW / 2;
     const centerTime = this.L(centerX) * this.#tfMs;
     this.#tfMs = newTfMs;
@@ -146,6 +146,16 @@ export class TimeScale {
       const newCenterL = centerTime / newTfMs;
       this.#rightL = newCenterL + (this.plotRight - centerX) / this.#spacing;
     }
+
+    if (firstTime !== undefined && lastTime !== undefined && lastTime >= firstTime) {
+      const dataBars = (lastTime - firstTime) / newTfMs + 1;
+      if (dataBars * this.#spacing < this.#plotW * 0.4) {
+        this.#spacing = clamp((this.#plotW * 0.8) / dataBars, MIN_SPACING, MAX_SPACING);
+        this.#rightL = lastTime / newTfMs + this.#rightMarginBars;
+        this.#followLive = true;
+        this.#newSinceDetached = 0;
+      }
+    }
   }
 
   visibleLogicalRange(): LogicalRange {
@@ -156,14 +166,10 @@ export class TimeScale {
 
   #clampToSeries(firstL?: number, lastL?: number): void {
     if (firstL === undefined || lastL === undefined || lastL < firstL) return;
-    const span = lastL - firstL;
-    const minKeep = Math.min(2, span);
-    const minRightL = firstL + minKeep;
     const barsOnScreen = this.#plotW / this.#spacing;
-    const maxRightL = Math.max(
-      lastL + this.#rightMarginBars,
-      lastL - minKeep + barsOnScreen,
-    );
+    const halfScreenBars = barsOnScreen * 0.5;
+    const minRightL = firstL + halfScreenBars;
+    const maxRightL = lastL + halfScreenBars;
     if (this.#rightL < minRightL) {
       this.#rightL = minRightL;
     } else if (this.#rightL > maxRightL) {

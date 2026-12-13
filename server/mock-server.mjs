@@ -71,13 +71,13 @@ const server = http.createServer((req, res) => {
     const symbol = url.searchParams.get('symbol') || 'BTC-USD';
     const now = Date.now();
     const toRaw = Number(url.searchParams.get('to')) || now;
-    const fromRaw = Number(url.searchParams.get('from')) || toRaw - 2000 * MIN_MS;
+    const fromRaw = Number(url.searchParams.get('from')) || toRaw - 10_080 * MIN_MS;
 
     const fromBucket = Math.floor(fromRaw / MIN_MS) * MIN_MS;
     const toBucket = Math.floor(toRaw / MIN_MS) * MIN_MS;
 
     const bars = [];
-    for (let b = fromBucket; b <= toBucket && bars.length < 10_000; b += MIN_MS) {
+    for (let b = fromBucket; b <= toBucket && bars.length < 20_000; b += MIN_MS) {
       bars.push(generateBar(symbol, b));
     }
 
@@ -100,6 +100,11 @@ wss.on('connection', (ws) => {
   let droppedMinuteBucket = -1;
   const timers = new Set();
 
+  const clearTimers = () => {
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
+  };
+
   const schedule = (fn, ms) => {
     const id = setTimeout(() => {
       timers.delete(id);
@@ -110,7 +115,8 @@ wss.on('connection', (ws) => {
 
   const sendTick = (tick) => {
     if (ws.readyState !== ws.OPEN) return;
-    ws.send(JSON.stringify({ type: 'tick', symbol, tick }));
+    if (tick.symbol !== symbol) return;
+    ws.send(JSON.stringify({ type: 'tick', symbol: tick.symbol, tick }));
   };
 
   const interval = setInterval(() => {
@@ -125,6 +131,7 @@ wss.on('connection', (ws) => {
       price: priceAt(symbol, now),
       size: Number((0.1 + Math.random() * 2.5).toFixed(4)),
       id: `srv-${seq}`,
+      symbol,
     };
 
     if (Math.random() * 100 < outOfOrderPct) {
@@ -143,7 +150,12 @@ wss.on('connection', (ws) => {
     try {
       const msg = JSON.parse(String(raw));
       if (msg.type === 'subscribe' && typeof msg.symbol === 'string') {
-        symbol = msg.symbol;
+        if (msg.symbol !== symbol) {
+          clearTimers();
+          symbol = msg.symbol;
+        }
+      } else if (msg.type === 'unsubscribe') {
+        clearTimers();
       } else if (msg.type === 'chaos') {
         if (typeof msg.duplicatePct === 'number') duplicatePct = msg.duplicatePct;
         if (typeof msg.outOfOrderPct === 'number') outOfOrderPct = msg.outOfOrderPct;
@@ -161,8 +173,7 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     clearInterval(interval);
-    for (const id of timers) clearTimeout(id);
-    timers.clear();
+    clearTimers();
   });
 });
 

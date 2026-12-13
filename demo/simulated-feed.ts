@@ -4,6 +4,7 @@ import type { Bar, Tick } from '../src/index';
 import type { ChaosConfig, FeedClient, FeedHandlers } from './ws-feed';
 
 const MIN_MS = 60_000;
+const SEVEN_DAYS_MIN = 7 * 24 * 60;
 const SYMBOL_BASE: Record<string, number> = {
   'BTC-USD': 42_500,
   'ETH-USD': 2_450,
@@ -60,6 +61,7 @@ export class SimulatedFeed implements FeedClient {
   #timers = new Set<number>();
   #seq = 0;
   #lastBarTime = 0;
+  #historyAbort: AbortController | null = null;
   #destroyed = false;
 
   constructor(handlers: FeedHandlers) {
@@ -69,25 +71,17 @@ export class SimulatedFeed implements FeedClient {
   async start(symbol: string): Promise<void> {
     this.#symbol = symbol;
     this.#handlers.onConnectionState('connected');
-    const now = Date.now();
-    const bars = await this.fetchHistory(symbol, now - 1500 * MIN_MS, now);
-    if (this.#destroyed) return;
-    if (bars.length > 0) {
-      this.#lastBarTime = bars[bars.length - 1].time;
+    await this.#loadHistory(symbol);
+    if (!this.#destroyed) {
+      this.#startTickLoop();
     }
-    this.#handlers.onHistory(bars);
-    this.#startTickLoop();
   }
 
   async setSymbol(symbol: string): Promise<void> {
     this.#symbol = symbol;
-    const now = Date.now();
-    const bars = await this.fetchHistory(symbol, now - 1500 * MIN_MS, now);
-    if (this.#destroyed) return;
-    if (bars.length > 0) {
-      this.#lastBarTime = bars[bars.length - 1].time;
-    }
-    this.#handlers.onHistory(bars);
+    this.#lastBarTime = 0;
+    this.#clearPendingTimers();
+    await this.#loadHistory(symbol);
   }
 
   setChaos(chaos: ChaosConfig): void {
@@ -119,11 +113,17 @@ export class SimulatedFeed implements FeedClient {
     this.#timers.add(timer);
   }
 
-  async fetchHistory(symbol: string, from: number, to: number): Promise<Bar[]> {
+  async fetchHistory(
+    symbol: string,
+    from: number,
+    to: number,
+    signal?: AbortSignal,
+  ): Promise<Bar[]> {
     const fromBucket = Math.floor(from / MIN_MS) * MIN_MS;
     const toBucket = Math.floor(to / MIN_MS) * MIN_MS;
     const bars: Bar[] = [];
-    for (let b = fromBucket; b <= toBucket && bars.length < 10_000; b += MIN_MS) {
+    for (let b = fromBucket; b <= toBucket && bars.length < 20_000; b += MIN_MS) {
+      if (signal?.aborted) return [];
       bars.push(generateBar(symbol, b));
     }
     return bars;
@@ -131,7 +131,27 @@ export class SimulatedFeed implements FeedClient {
 
   destroy(): void {
     this.#destroyed = true;
+    this.#historyAbort?.abort();
+    this.#historyAbort = null;
     this.#stopTickLoop();
+    this.#clearPendingTimers();
+  }
+
+  async #loadHistory(symbol: string): Promise<void> {
+    this.#historyAbort?.abort();
+    const ctrl = new AbortController();
+    this.#historyAbort = ctrl;
+
+    const now = Date.now();
+    const bars = await this.fetchHistory(symbol, now - SEVEN_DAYS_MIN * MIN_MS, now, ctrl.signal);
+    if (this.#destroyed || symbol !== this.#symbol || ctrl.signal.aborted) return;
+    if (bars.length > 0) {
+      this.#lastBarTime = bars[bars.length - 1].time;
+    }
+    this.#handlers.onHistory(bars);
+  }
+
+  #clearPendingTimers(): void {
     for (const id of this.#timers) {
       window.clearTimeout(id);
     }
@@ -147,29 +167,37 @@ export class SimulatedFeed implements FeedClient {
       if (bucket === this.#droppedMinuteBucket) return;
 
       this.#seq++;
+      const tickSymbol = this.#symbol;
       const tick: Tick = {
         t: now,
-        price: priceAt(this.#symbol, now),
+        price: priceAt(tickSymbol, now),
         size: Number((0.1 + Math.random() * 2.5).toFixed(4)),
         id: `sim-${this.#seq}`,
+        symbol: tickSymbol,
       };
       this.#lastBarTime = Math.max(this.#lastBarTime, bucket);
+
+      const deliver = () => {
+        if (!this.#destroyed && tick.symbol === this.#symbol) {
+          this.#handlers.onTick(tick);
+        }
+      };
 
       if (Math.random() * 100 < this.#chaos.outOfOrderPct) {
         const delay = 2000 + Math.random() * 88_000;
         const id = window.setTimeout(() => {
           this.#timers.delete(id);
-          if (!this.#destroyed) this.#handlers.onTick(tick);
+          deliver();
         }, delay);
         this.#timers.add(id);
       } else {
-        this.#handlers.onTick(tick);
+        deliver();
       }
 
       if (Math.random() * 100 < this.#chaos.duplicatePct) {
         const id = window.setTimeout(() => {
           this.#timers.delete(id);
-          if (!this.#destroyed) this.#handlers.onTick(tick);
+          deliver();
         }, 150 + Math.random() * 450);
         this.#timers.add(id);
       }

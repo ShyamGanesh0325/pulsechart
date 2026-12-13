@@ -100,7 +100,10 @@ export class ChartModel {
 
     const maxBars = options.maxBars ?? 50_000;
     this.#baseStore = new SeriesStore(maxBars);
-    this.#feedGuard = new FeedGuard(this.#baseStore, { baseInterval: this.#baseInterval });
+    this.#feedGuard = new FeedGuard(this.#baseStore, {
+      baseInterval: this.#baseInterval,
+      symbol: this.#symbol,
+    });
     this.#aggregator = new Aggregator(this.#baseStore, this.#baseInterval, this.#timeframes);
     this.#timeScale = new TimeScale(parseTimeframe(this.#timeframe));
     this.#priceScale = new PriceScale(options.pricePrecision);
@@ -115,8 +118,20 @@ export class ChartModel {
   }
 
   setSeries(info: { symbol: string; name?: string }): void {
+    const changed = info.symbol !== this.#symbol;
     this.#symbol = info.symbol;
     this.#seriesName = info.name;
+    if (changed) {
+      this.#bands = [];
+      this.#ranges = [];
+      this.#lastTickAt = 0;
+      this.#crosshairPos = null;
+      this.#feedGuard.reset(info.symbol);
+      this.#aggregator.rebuildAll();
+      this.#emitViewChange();
+    } else {
+      this.#feedGuard.setSymbol(info.symbol);
+    }
   }
 
   getSeries(): { symbol: string; name?: string } {
@@ -218,8 +233,9 @@ export class ChartModel {
     const newTfMs = parseTimeframe(tf);
     this.#timeframe = tf;
     const store = this.#aggregator.getStore(tf);
+    const firstTime = store.length > 0 ? store.timeAt(0) : undefined;
     const lastTime = store.length > 0 ? store.timeAt(store.length - 1) : undefined;
-    this.#timeScale.switchTimeframe(newTfMs, lastTime);
+    this.#timeScale.switchTimeframe(newTfMs, lastTime, firstTime);
     this.#emitViewChange();
   }
 

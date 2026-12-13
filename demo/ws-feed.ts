@@ -26,6 +26,7 @@ export interface FeedClient {
 }
 
 const MIN_MS = 60_000;
+const SEVEN_DAYS_MIN = 7 * 24 * 60;
 const BASE_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 8000;
 
@@ -42,6 +43,7 @@ export class WsFeed implements FeedClient {
   #everConnected = false;
   #hasLoadedHistory = false;
   #lastBarTime = 0;
+  #historyAbort: AbortController | null = null;
   #destroyed = false;
 
   constructor(
@@ -63,14 +65,22 @@ export class WsFeed implements FeedClient {
     this.#symbol = symbol;
     this.#hasLoadedHistory = false;
     this.#lastBarTime = 0;
+    this.#abortHistoryFetch();
+
     if (this.#ws && this.#ws.readyState === WebSocket.OPEN) {
       this.#ws.send(JSON.stringify({ type: 'subscribe', symbol }));
       const now = Date.now();
-      const bars = await this.fetchHistory(symbol, now - 1500 * MIN_MS, now);
-      if (this.#destroyed) return;
-      if (bars.length > 0) this.#lastBarTime = bars[bars.length - 1].time;
-      this.#hasLoadedHistory = true;
-      this.#handlers.onHistory(bars);
+      const ctrl = new AbortController();
+      this.#historyAbort = ctrl;
+      try {
+        const bars = await this.fetchHistory(symbol, now - SEVEN_DAYS_MIN * MIN_MS, now, ctrl.signal);
+        if (this.#destroyed || symbol !== this.#symbol || ctrl.signal.aborted) return;
+        if (bars.length > 0) this.#lastBarTime = bars[bars.length - 1].time;
+        this.#hasLoadedHistory = true;
+        this.#handlers.onHistory(bars);
+      } catch {
+        // Aborted or failed
+      }
     }
   }
 
@@ -93,9 +103,14 @@ export class WsFeed implements FeedClient {
     }
   }
 
-  async fetchHistory(symbol: string, from: number, to: number): Promise<Bar[]> {
+  async fetchHistory(
+    symbol: string,
+    from: number,
+    to: number,
+    signal?: AbortSignal,
+  ): Promise<Bar[]> {
     const url = `${this.#httpBase}/history?symbol=${encodeURIComponent(symbol)}&from=${from}&to=${to}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as { bars: Bar[] };
     return data.bars;
@@ -103,6 +118,7 @@ export class WsFeed implements FeedClient {
 
   destroy(): void {
     this.#destroyed = true;
+    this.#abortHistoryFetch();
     if (this.#reconnectTimer !== null) {
       window.clearTimeout(this.#reconnectTimer);
       this.#reconnectTimer = null;
@@ -133,18 +149,28 @@ export class WsFeed implements FeedClient {
       ws.send(JSON.stringify({ type: 'subscribe', symbol: this.#symbol }));
       ws.send(JSON.stringify({ type: 'chaos', ...this.#chaos }));
 
+      const targetSymbol = this.#symbol;
+      this.#abortHistoryFetch();
+      const ctrl = new AbortController();
+      this.#historyAbort = ctrl;
+
       try {
         const now = Date.now();
         if (!this.#hasLoadedHistory) {
-          const bars = await this.fetchHistory(this.#symbol, now - 1500 * MIN_MS, now);
-          if (this.#destroyed) return;
+          const bars = await this.fetchHistory(
+            targetSymbol,
+            now - SEVEN_DAYS_MIN * MIN_MS,
+            now,
+            ctrl.signal,
+          );
+          if (this.#destroyed || targetSymbol !== this.#symbol || ctrl.signal.aborted) return;
           if (bars.length > 0) this.#lastBarTime = bars[bars.length - 1].time;
           this.#hasLoadedHistory = true;
           this.#handlers.onHistory(bars);
         } else {
           const from = this.#lastBarTime || now - 5 * MIN_MS;
-          const bars = await this.fetchHistory(this.#symbol, from, now);
-          if (this.#destroyed) return;
+          const bars = await this.fetchHistory(targetSymbol, from, now, ctrl.signal);
+          if (this.#destroyed || targetSymbol !== this.#symbol || ctrl.signal.aborted) return;
           if (bars.length > 0) {
             this.#lastBarTime = bars[bars.length - 1].time;
             this.#handlers.onBackfill(bars);
@@ -152,7 +178,7 @@ export class WsFeed implements FeedClient {
         }
         this.#handlers.onConnectionState('connected');
       } catch {
-        // Ignore fetch errors during transient disconnect
+        // Ignore fetch errors / aborts during transient disconnect or symbol switch
       }
     };
 
@@ -164,7 +190,12 @@ export class WsFeed implements FeedClient {
           symbol?: string;
           tick?: Tick;
         };
-        if (msg.type === 'tick' && msg.tick && msg.symbol === this.#symbol) {
+        if (
+          msg.type === 'tick' &&
+          msg.tick &&
+          msg.symbol === this.#symbol &&
+          (!msg.tick.symbol || msg.tick.symbol === this.#symbol)
+        ) {
           const bucket = Math.floor(msg.tick.t / MIN_MS) * MIN_MS;
           if (bucket > this.#lastBarTime) this.#lastBarTime = bucket;
           this.#handlers.onTick(msg.tick);
@@ -188,6 +219,13 @@ export class WsFeed implements FeedClient {
     ws.onerror = () => {
       // onclose handles fallback/reconnect
     };
+  }
+
+  #abortHistoryFetch(): void {
+    if (this.#historyAbort) {
+      this.#historyAbort.abort();
+      this.#historyAbort = null;
+    }
   }
 
   #scheduleReconnect(): void {

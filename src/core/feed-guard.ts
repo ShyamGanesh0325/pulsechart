@@ -17,6 +17,7 @@ const DEFAULT_DEDUPE_RING_SIZE = 4096;
 export interface FeedGuardOptions {
   baseInterval?: number;
   dedupeRingSize?: number;
+  symbol?: string;
 }
 
 export interface MutationRange {
@@ -28,6 +29,7 @@ export class FeedGuard {
   #store: SeriesStore;
   #baseInterval: number;
   #dedupeRingSize: number;
+  #symbol?: string;
   #dedupeSet = new Set<string>();
   #dedupeRing: string[] = [];
   #dedupeHead = 0;
@@ -41,6 +43,7 @@ export class FeedGuard {
     late: 0,
     invalid: 0,
     tooOld: 0,
+    wrongSymbol: 0,
     gapsOpened: 0,
     gapsFilled: 0,
     backfilledBars: 0,
@@ -50,6 +53,34 @@ export class FeedGuard {
     this.#store = store;
     this.#baseInterval = options.baseInterval ?? DEFAULT_BASE_INTERVAL;
     this.#dedupeRingSize = Math.max(1, options.dedupeRingSize ?? DEFAULT_DEDUPE_RING_SIZE);
+    this.#symbol = options.symbol;
+  }
+
+  setSymbol(symbol: string): void {
+    this.#symbol = symbol;
+  }
+
+  reset(symbol?: string): void {
+    if (symbol !== undefined) {
+      this.#symbol = symbol;
+    }
+    this.#store.clear();
+    this.#gaps = [];
+    this.#dedupeSet.clear();
+    this.#dedupeRing = [];
+    this.#dedupeHead = 0;
+    this.#stats = {
+      received: 0,
+      duplicates: 0,
+      late: 0,
+      invalid: 0,
+      tooOld: 0,
+      wrongSymbol: 0,
+      gapsOpened: 0,
+      gapsFilled: 0,
+      backfilledBars: 0,
+    };
+    this.#emitStats();
   }
 
   get baseInterval(): number {
@@ -78,6 +109,12 @@ export class FeedGuard {
 
   pushTick(tick: Tick): MutationRange | null {
     this.#stats.received++;
+
+    if (tick.symbol !== undefined && this.#symbol !== undefined && tick.symbol !== this.#symbol) {
+      this.#stats.wrongSymbol++;
+      this.#emitStats();
+      return null;
+    }
 
     if (!isValidTick(tick)) {
       this.#stats.invalid++;
@@ -222,6 +259,12 @@ export class FeedGuard {
   pushBar(bar: Bar): MutationRange | null {
     this.#stats.received++;
 
+    if (bar.symbol !== undefined && this.#symbol !== undefined && bar.symbol !== this.#symbol) {
+      this.#stats.wrongSymbol++;
+      this.#emitStats();
+      return null;
+    }
+
     if (!isValidBar(bar)) {
       this.#stats.invalid++;
       this.#emitStats();
@@ -364,6 +407,7 @@ export class FeedGuard {
       late: 0,
       invalid: 0,
       tooOld: 0,
+      wrongSymbol: 0,
       gapsOpened: 0,
       gapsFilled: 0,
       backfilledBars: 0,

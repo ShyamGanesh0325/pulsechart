@@ -415,6 +415,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
           late: 0,
           invalid: 0,
           tooOld: 0,
+          wrongSymbol: 0,
           gapsOpened: 0,
           gapsFilled: 0,
           backfilledBars: 0,

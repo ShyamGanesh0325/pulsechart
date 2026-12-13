@@ -103,6 +103,7 @@ function renderStats(stats: FeedStats): void {
     ['late', stats.late],
     ['invalid', stats.invalid],
     ['tooOld', stats.tooOld],
+    ['wrongSymbol', stats.wrongSymbol],
     ['gapsOpened', stats.gapsOpened],
     ['gapsFilled', stats.gapsFilled],
     ['backfilledBars', stats.backfilledBars],
