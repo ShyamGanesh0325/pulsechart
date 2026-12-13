@@ -4,9 +4,27 @@
 > Zero runtime dependencies. Pure-TS core with no DOM, a Canvas2D renderer, and a thin web host.  
 > Designed so the core can be ported line-for-line to Dart/Flutter.
 
-![PulseChart Demo Screenshot Placeholder](docs/screenshot-placeholder.png)
+![demo](docs/demo.gif)
 
 ---
+
+## Judge quick test (2 minutes)
+
+```bash
+npm i
+cp .env.example .env.local   # Optional: add TWELVEDATA_API_KEY for live data
+npm run server               # Mock WS + history server on :8787 (or use npm run server:td)
+npm run dev                  # Vite demo on http://localhost:5173
+```
+
+Open `http://localhost:5173` and run through this checklist:
+
+1. Switch **Source** to **Mock (chaos)** (if Twelve Data is active).
+2. Set **Duplicate %** to `30%` and **Out-of-order %** to `50%`.
+3. Click **Drop a minute**, then click **Kill connection**.
+4. Watch **Feed Stats** (`duplicates`, `late`, `gapsOpened`, `gapsFilled`, `backfilledBars`), the hatched gap slot, the shaded reconnect band, and `REVISED` dot markers.
+5. **Shift+drag** a range on the chart → click **📌 Pin** → switch timeframe (`1m` → `5m` → `15m` → `4h`) and confirm the pinned range stays anchored in time.
+6. Click **Destroy** → verify the active resource counter returns to baseline (`res: 0` chart resources); click **Recreate**, then **Stress: create/destroy ×100** to confirm zero leaks.
 
 ## Quick Start
 
@@ -128,9 +146,24 @@ chart.destroy();
 
 ## Why These Features
 
-- **W1 — Honest Candles (Provenance & Feed Health):** Every base bar carries a provenance bitmask (`HISTORY | LIVE | REVISED | BACKFILLED`) plus a per-bar `Uint16Array` late-tick counter. Gaps are first-class hatched slots (`"no data · Xm"`), reconnect backfills render as shaded bands, and an in-chart feed-health pill shows `● Live` / `◐ Stale Xs` / `○ Reconnecting`.
-- **W2 — Range Inspector:** Shift+drag (desktop) or long-press+drag (touch) selects a time range, computing Δ abs/%, high/low, max drawdown/run-up, realised volatility (base and timeframe-scaled), VWAP, volume, and data quality inside `src/core/range-stats.ts`. Ranges can be adjusted via edge handles and pinned (up to 5) across zoom, pan, and timeframe switches.
-- **What we deliberately left out:** Drawing tools (Fibonacci/trendlines), indicator libraries, WebGL (Canvas2D + LOD is ample and keeps the Flutter port clean), SVG/DOM per candle, candle tween animations, Web Worker aggregation, and multi-pane layouts.
+### Feature choices
+
+| Feature | User pain (with source) | Why chosen | What we rejected instead |
+|---|---|---|---|
+| FeedGuard (dedupe, out-of-order merge, gap tracking) | TradingView Advanced Charts raises `putToCacheNewBar: time violation` on older bars; Lightweight Charts throws on duplicate/unordered timestamps and hides whitespace gaps (#1526, #1605) | Makes edge-case data correctness first-class and visible | Pushing dedupe/ordering onto the host app or silently dropping/bridging gaps |
+| Follow-live without viewport jumps + `⇥ Live (+N)` | Lightweight Charts #1521: incoming bars shift the timescale while the user is scrolled back in history | Preserves user context while keeping live return one click away | Auto-scrolling on every tick or freezing incoming updates |
+| W1: Honest Candles (provenance flags + feed-health pill) | Incumbent charts render history, live, revised, and backfilled candles identically | Exposes data quality (`HISTORY \| LIVE \| REVISED \| BACKFILLED`) directly on the chart | Hiding data corrections or failing silently on stale feeds |
+| W2: Range Inspector (drawdown, vol, VWAP, quality) | Traders export to spreadsheets for drawdown, realised volatility, and VWAP beyond TradingView's basic delta tool | Pure `core/range-stats.ts` analytics with time-anchored pinning and live-edge updates | Full drawing-tool suite (Fibonacci, trendlines) that steals reliability budget |
+| Canvas2D + LOD + 2-layer scheduler | SVG/DOM per candle (D3) puts raw data in DOM and slows down; WebGL adds context-loss complexity | ~60fps streaming with zero DOM data nodes and 1:1 Flutter `CustomPainter` portability | WebGL, SVG, candle tween animations (reads as lag/flicker), Web Worker aggregation |
+
+### What we tried, what failed, what we changed
+
+- **Cross-symbol contamination (`BTC-USD` → `ETH-USD`):** The first fix only checked `tick.symbol` when `tick.symbol !== undefined`, so untagged ticks slipped through with `wrongSymbol = 0`. We changed `FeedGuard` to require `tick.symbol === activeSymbol` positively, added per-subscription `subGen` generation tokens in the server and client feeds, and aborted in-flight history fetches via `AbortController` ([DECISIONS-LOG.md](docs/DECISIONS-LOG.md)).
+- **Base / overlay canvas split:** Rendering crosshair and hover legend on a single canvas forced full candle repaints on every pointer move. Splitting into stacked `base` and `overlay` canvases with a dirty-flag rAF scheduler keeps `base` frame counts flat during hover.
+- **Range stats card moved from Canvas to DOM:** Canvas-drawn Pin/Remove buttons conflicted with pointer pan/drag hit-testing and had tiny touch targets. Moving the card into a `pointer-events: none` DOM overlay (`pointer-events: auto` on cards with `stopPropagation()`) gave reliable `28px+` `<button>` targets while keeping canvas grip pills for `ew-resize` edge dragging.
+- **Key-hiding Twelve Data proxy:** Exposing `TWELVEDATA_API_KEY` in browser requests leaks credentials in DevTools. `server/td-proxy.mjs` keeps the key in `.env.local` on Node, caches `/td/history` for 15s (8s per-symbol cooldown), and relays a single upstream WebSocket.
+
+**What we deliberately left out:** Drawing tools (Fibonacci/trendlines), indicator libraries, WebGL, SVG/DOM per candle, candle tween animations, Web Worker aggregation, and multi-pane layouts.
 
 ---
 
