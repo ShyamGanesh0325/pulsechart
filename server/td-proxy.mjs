@@ -51,7 +51,7 @@ async function handleTdHistory(url, res) {
   const symbol = url.searchParams.get('symbol') || 'BTC/USD';
   const now = Date.now();
   const toRaw = Number(url.searchParams.get('to')) || now;
-  const fromRaw = Number(url.searchParams.get('from')) || toRaw - 1500 * MIN_MS;
+  const fromRaw = Number(url.searchParams.get('from')) || toRaw - 5000 * MIN_MS;
 
   const fromBucket = Math.floor(fromRaw / MIN_MS) * MIN_MS;
   const toBucket = Math.floor(toRaw / MIN_MS) * MIN_MS;
@@ -88,12 +88,16 @@ async function handleTdHistory(url, res) {
     `&end_date=${encodeURIComponent(endDate)}` +
     `&apikey=${encodeURIComponent(API_KEY)}`;
 
+  const redactedUrl = upstreamUrl.replace(/apikey=[^&]+/, 'apikey=REDACTED');
+  console.log(`[td-proxy] GET ${redactedUrl}`);
+
   try {
     const upstreamRes = await fetch(upstreamUrl);
-    const data = await upstreamRes.json();
+    const rawText = await upstreamRes.text();
+    const data = JSON.parse(rawText);
 
     if (data.status === 'error') {
-      console.error(`[td-proxy] Twelve Data error for ${symbol}:`, data.code, data.message);
+      console.error(`[td-proxy] upstream error status=${upstreamRes.status} body=${rawText.slice(0, 500)}`);
       res.writeHead(502, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ code: data.code ?? 502, message: data.message ?? 'Upstream error' }));
       return;

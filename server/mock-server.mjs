@@ -73,6 +73,17 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && url.pathname === '/td/history') {
+    res.writeHead(503, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        code: 503,
+        message: 'Twelve Data proxy not running. Start with: npm run server:td',
+      }),
+    );
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/history') {
     const symbol = url.searchParams.get('symbol') || 'BTC-USD';
     const now = Date.now();
@@ -99,7 +110,12 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server });
 let seq = 0;
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const reqUrl = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+  if (reqUrl.pathname === '/td/ws') {
+    ws.close(1008, 'Twelve Data proxy not running (start with npm run server:td)');
+    return;
+  }
   let symbol = 'BTC-USD';
   let duplicatePct = 0;
   let outOfOrderPct = 0;

@@ -6,10 +6,11 @@ import { WsFeed } from './ws-feed';
 
 const MIN_MS = 60_000;
 const SYMBOL_COOLDOWN_MS = 8_000;
+const INITIAL_WINDOW_BARS = 5000;
 
 export class TdFeed implements FeedClient {
   #inner: WsFeed;
-  #lastFetchAt = new Map<string, number>();
+  #lastBackfillAt = new Map<string, number>();
 
   constructor(
     handlers: FeedHandlers,
@@ -17,30 +18,35 @@ export class TdFeed implements FeedClient {
     httpBase = 'http://localhost:8787',
   ) {
     this.#inner = new WsFeed(handlers, wsUrl, httpBase);
-    // Override fetchHistory to route through /td/history and respect 8s per-symbol cooldown
-    const origFetch = this.#inner.fetchHistory.bind(this.#inner);
     this.#inner.fetchHistory = async (
       symbol: string,
       from: number,
       to: number,
       signal?: AbortSignal,
     ): Promise<Bar[]> => {
-      const now = Date.now();
-      const prev = this.#lastFetchAt.get(symbol) ?? 0;
-      if (now - prev < SYMBOL_COOLDOWN_MS) {
-        return [];
+      const spanBars = Math.round((to - from) / MIN_MS);
+      const isInitialLoad = spanBars >= 1440;
+
+      if (!isInitialLoad) {
+        const now = Date.now();
+        const prev = this.#lastBackfillAt.get(symbol) ?? 0;
+        if (now - prev < SYMBOL_COOLDOWN_MS) {
+          return [];
+        }
+        this.#lastBackfillAt.set(symbol, now);
       }
-      this.#lastFetchAt.set(symbol, now);
-      const url = `${httpBase}/td/history?symbol=${encodeURIComponent(symbol)}&from=${from}&to=${to}`;
+
+      const clampedFrom = isInitialLoad ? Math.max(from, to - INITIAL_WINDOW_BARS * MIN_MS) : from;
+      const url = `${httpBase}/td/history?symbol=${encodeURIComponent(symbol)}&from=${clampedFrom}&to=${to}`;
       const res = await fetch(url, { signal });
       if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.warn(`[TdFeed] /td/history ${res.status} for ${symbol}:`, errText.slice(0, 200));
         return [];
       }
-      const data = (await res.json()) as { bars: Bar[] };
+      const data = (await res.json()) as { bars?: Bar[] };
       return data.bars ?? [];
     };
-    void origFetch;
-    void MIN_MS;
   }
 
   start(symbol: string): void {
