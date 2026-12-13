@@ -38,6 +38,9 @@ const stressBtn = document.getElementById('stress-btn') as HTMLButtonElement;
 const stressOut = document.getElementById('stress-out')!;
 const tfButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-tf]'));
 
+const isLocalHost =
+  window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
 let chart: ChartApi | null = null;
 let feed: FeedClient | null = null;
 let sourceKind: 'td' | 'mock' = 'mock';
@@ -177,6 +180,20 @@ function startFeed(): void {
     return;
   }
 
+  if (!isLocalHost) {
+    feedMode = 'Sim';
+    syncSourceUi();
+    const sim = new SimulatedFeed(handlers);
+    sim.setChaos({
+      duplicatePct: Number(dupSlider.value),
+      outOfOrderPct: Number(oooSlider.value),
+    });
+    feed = sim;
+    sim.start(currentSymbol);
+    updateHealthPill();
+    return;
+  }
+
   feedMode = 'WS';
   syncSourceUi();
   const ws = new WsFeed(handlers);
@@ -245,20 +262,22 @@ function updateResourceDisplay(): void {
 }
 
 async function bootstrap(): Promise<void> {
-  try {
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 1200);
-    const res = await fetch('http://localhost:8787/td/health', { signal: ctrl.signal });
-    window.clearTimeout(timer);
-    if (res.ok) {
-      const data = (await res.json()) as { keyConfigured?: boolean };
-      if (data.keyConfigured) {
-        sourceKind = 'td';
-        sourceSelect.value = 'td';
+  if (isLocalHost) {
+    try {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 1200);
+      const res = await fetch('http://localhost:8787/td/health', { signal: ctrl.signal });
+      window.clearTimeout(timer);
+      if (res.ok) {
+        const data = (await res.json()) as { keyConfigured?: boolean };
+        if (data.keyConfigured) {
+          sourceKind = 'td';
+          sourceSelect.value = 'td';
+        }
       }
+    } catch {
+      // Proxy unreachable -> default to mock (which falls back to SimulatedFeed)
     }
-  } catch {
-    // Proxy unreachable -> default to mock (which falls back to SimulatedFeed)
   }
 
   syncSourceUi();
