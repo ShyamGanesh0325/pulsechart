@@ -1,6 +1,7 @@
 // Canvas2D renderer: paints BaseScene and OverlayScene onto base and overlay canvases.
 
 import type { BaseScene, OverlayScene, ThemeMode } from '../../core/scene';
+import { Provenance } from '../../core/types';
 
 interface ThemePalette {
   bg: string;
@@ -203,7 +204,7 @@ export class CanvasRenderer {
           ctx.fillStyle = pattern;
           ctx.fillRect(x0, plot.y, gw, plot.h);
         }
-        if (gw > 64) {
+        if (gw >= 40) {
           ctx.fillStyle = palette.gapText;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -220,6 +221,8 @@ export class CanvasRenderer {
         const x1 = Math.min(plot.x + plot.w, b.x1);
         const bw = x1 - x0;
         if (bw <= 0) continue;
+        ctx.save();
+        if (b.faded) ctx.globalAlpha = 0.45;
         ctx.fillStyle = palette.bandBg;
         ctx.fillRect(x0, plot.y, bw, plot.h);
         if (bw > 90) {
@@ -228,6 +231,7 @@ export class CanvasRenderer {
           ctx.textBaseline = 'top';
           ctx.fillText(b.label, x0 + 6, plot.y + 6);
         }
+        ctx.restore();
       }
     }
 
@@ -280,6 +284,26 @@ export class CanvasRenderer {
         const top = Math.min(yOpen, yClose);
         const h = Math.max(1, Math.abs(yClose - yOpen));
         ctx.fillRect(x - wBody * 0.5, top, wBody, h);
+      }
+
+      // BACKFILLED dashed body outlines
+      if (scene.showDataQuality) {
+        ctx.save();
+        ctx.strokeStyle = palette.bandText;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        for (let i = 0; i < candles.length; i += 7) {
+          const flags = candles[i + 6] >> 1;
+          if ((flags & Provenance.BACKFILLED) === 0) continue;
+          const x = candles[i];
+          const wBody = candles[i + 1];
+          const yOpen = candles[i + 2];
+          const yClose = candles[i + 3];
+          const top = Math.min(yOpen, yClose);
+          const h = Math.max(1, Math.abs(yClose - yOpen));
+          ctx.strokeRect(snapHalf(x - wBody * 0.5), snapHalf(top), wBody, h);
+        }
+        ctx.restore();
       }
     }
 
@@ -381,6 +405,33 @@ export class CanvasRenderer {
       ctx.fillText(lp.stale ? 'STALE' : lp.countdown, axisX + 6, pillY + 15);
     }
 
+    // 12. Compact feed-health pill (top-right inside plot)
+    if (scene.feedHealth) {
+      const fh = scene.feedHealth;
+      const pillW = ctx.measureText(fh.label).width + 16;
+      const px = plot.x + plot.w - pillW - 8;
+      const py = plot.y + 8;
+      ctx.fillStyle = palette.legendBg;
+      ctx.fillRect(px, py, pillW, 20);
+      ctx.strokeStyle =
+        fh.status === 'live'
+          ? palette.up
+          : fh.status === 'stale'
+            ? palette.markerRevised
+            : palette.down;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(snapHalf(px), snapHalf(py), pillW, 20);
+      ctx.fillStyle =
+        fh.status === 'live'
+          ? palette.up
+          : fh.status === 'stale'
+            ? palette.markerRevised
+            : palette.down;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fh.label, px + pillW * 0.5, py + 10);
+    }
+
     ctx.restore();
   }
 
@@ -457,7 +508,8 @@ export class CanvasRenderer {
     // 3. OHLCV legend top-left
     if (scene.legend) {
       const lg = scene.legend;
-      const text = `${lg.symbol} · ${lg.timeframe}  O ${lg.open}  H ${lg.high}  L ${lg.low}  C ${lg.close}  V ${lg.volume}  (${lg.provenanceText})`;
+      const prov = lg.provenanceText ? `  (${lg.provenanceText})` : '';
+      const text = `${lg.symbol} · ${lg.timeframe}  O ${lg.open}  H ${lg.high}  L ${lg.low}  C ${lg.close}  V ${lg.volume}${prov}`;
       const w = ctx.measureText(text).width + 14;
       ctx.fillStyle = palette.legendBg;
       ctx.fillRect(plot.x + 6, plot.y + 6, Math.min(w, plot.w - 12), 20);

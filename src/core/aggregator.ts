@@ -120,6 +120,7 @@ export class Aggregator {
     let firstTickT = this.#baseStore.firstTickTAt(0);
     let lastTickT = this.#baseStore.lastTickTAt(0);
     let flags = this.#baseStore.flagsAt(0);
+    let lateCount = this.#baseStore.lateCountAt(0);
 
     for (let i = 1; i < len; i++) {
       const t = this.#baseStore.timeAt(i);
@@ -134,8 +135,21 @@ export class Aggregator {
         volume += this.#baseStore.volumeAt(i);
         lastTickT = this.#baseStore.lastTickTAt(i);
         flags |= this.#baseStore.flagsAt(i);
+        lateCount += this.#baseStore.lateCountAt(i);
       } else {
-        tfStore.append(currentBucket, open, high, low, close, volume, firstTickT, lastTickT, flags);
+        tfStore.append(
+          currentBucket,
+          open,
+          high,
+          low,
+          close,
+          volume,
+          firstTickT,
+          lastTickT,
+          flags,
+          Number.NaN,
+          lateCount,
+        );
         currentBucket = bucket;
         open = this.#baseStore.openAt(i);
         high = this.#baseStore.highAt(i);
@@ -145,10 +159,23 @@ export class Aggregator {
         firstTickT = this.#baseStore.firstTickTAt(i);
         lastTickT = this.#baseStore.lastTickTAt(i);
         flags = this.#baseStore.flagsAt(i);
+        lateCount = this.#baseStore.lateCountAt(i);
       }
     }
 
-    tfStore.append(currentBucket, open, high, low, close, volume, firstTickT, lastTickT, flags);
+    tfStore.append(
+      currentBucket,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      firstTickT,
+      lastTickT,
+      flags,
+      Number.NaN,
+      lateCount,
+    );
   }
 
   #recomputeRange(cache: TimeframeCache, fromBucket: number, toBucket: number): void {
@@ -176,6 +203,7 @@ export class Aggregator {
       const firstTickT = this.#baseStore.firstTickTAt(i);
       let lastTickT = this.#baseStore.lastTickTAt(i);
       let flags = this.#baseStore.flagsAt(i);
+      let lateCount = this.#baseStore.lateCountAt(i);
       i++;
 
       while (i < baseLen) {
@@ -189,12 +217,25 @@ export class Aggregator {
         volume += this.#baseStore.volumeAt(i);
         lastTickT = this.#baseStore.lastTickTAt(i);
         flags |= this.#baseStore.flagsAt(i);
+        lateCount += this.#baseStore.lateCountAt(i);
         i++;
       }
 
       const tfIdx = tfStore.indexOf(bucket);
       if (tfIdx >= 0) {
-        tfStore.updateAt(tfIdx, open, high, low, close, volume, firstTickT, lastTickT, flags);
+        tfStore.updateAt(
+          tfIdx,
+          open,
+          high,
+          low,
+          close,
+          volume,
+          firstTickT,
+          lastTickT,
+          flags,
+          undefined,
+          lateCount,
+        );
       } else {
         tfStore.insertAt(
           -tfIdx - 1,
@@ -207,6 +248,8 @@ export class Aggregator {
           firstTickT,
           lastTickT,
           flags,
+          Number.NaN,
+          lateCount,
         );
       }
     }

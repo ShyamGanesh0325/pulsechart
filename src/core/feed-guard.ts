@@ -167,12 +167,26 @@ export class FeedGuard {
       }
 
       const isLate = b < last;
+      let lateCount = this.#store.lateCountAt(idx);
       if (isLate) {
         flags |= Provenance.REVISED;
+        lateCount++;
         this.#stats.late++;
       }
 
-      this.#store.updateAt(idx, open, high, low, close, volume, firstTickT, lastTickT, flags);
+      this.#store.updateAt(
+        idx,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        firstTickT,
+        lastTickT,
+        flags,
+        undefined,
+        lateCount,
+      );
 
       if (isLate) {
         this.#emitter.emit('revised', { time: b, bar: this.#store.getBar(idx) });
@@ -194,6 +208,8 @@ export class FeedGuard {
       tick.t,
       tick.t,
       Provenance.LIVE | Provenance.REVISED,
+      Number.NaN,
+      1,
     );
     this.#pruneOldGaps();
     this.#fillGapBucket(b);
@@ -281,8 +297,10 @@ export class FeedGuard {
 
       const isLate = b < last;
       let flags = Provenance.LIVE;
+      let lateCount = this.#store.lateCountAt(idx);
       if (isLate) {
         flags |= Provenance.REVISED;
+        lateCount++;
         this.#stats.late++;
       }
 
@@ -297,6 +315,7 @@ export class FeedGuard {
         b,
         flags,
         bar.version,
+        lateCount,
       );
 
       if (isLate) {
@@ -320,6 +339,7 @@ export class FeedGuard {
       b,
       Provenance.LIVE | Provenance.REVISED,
       bar.version ?? Number.NaN,
+      1,
     );
     this.#pruneOldGaps();
     this.#fillGapBucket(b);
@@ -478,6 +498,7 @@ export class FeedGuard {
           b,
           Provenance.BACKFILLED,
           bar.version,
+          0,
         );
       } else {
         const ins = -idx - 1;

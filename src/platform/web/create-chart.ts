@@ -16,6 +16,7 @@ export interface ChartOptions {
   timezoneOffsetMin?: number;
   pricePrecision?: number;
   staleAfterMs?: number;
+  showDataQuality?: boolean;
 }
 
 export interface ChartApi {
@@ -27,6 +28,7 @@ export interface ChartApi {
   setConnectionState(state: ConnectionState): void;
   setTimeframe(tf: string): void;
   setTheme(theme: ThemeMode): void;
+  setShowDataQuality(enabled: boolean): void;
   resize(w?: number, h?: number): void;
   scrollToLive(): void;
   fitAll(): void;
@@ -370,6 +372,12 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     setTheme(theme) {
       if (warnIfDestroyed('setTheme') || !model) return;
       model.setTheme(theme);
+      invalidate('base');
+      invalidate('overlay');
+    },
+    setShowDataQuality(enabled) {
+      if (warnIfDestroyed('setShowDataQuality') || !model) return;
+      model.setShowDataQuality(enabled);
       invalidate('base');
       invalidate('overlay');
     },

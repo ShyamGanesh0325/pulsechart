@@ -16,6 +16,7 @@ export class SeriesStore {
   #lastTickT: Float64Array;
   #version: Float64Array;
   #flags: Uint8Array;
+  #lateCount: Uint16Array;
 
   #length = 0;
   #capacity: number;
@@ -34,6 +35,7 @@ export class SeriesStore {
     this.#lastTickT = new Float64Array(this.#capacity);
     this.#version = new Float64Array(this.#capacity);
     this.#flags = new Uint8Array(this.#capacity);
+    this.#lateCount = new Uint16Array(this.#capacity);
   }
 
   get length(): number {
@@ -88,6 +90,10 @@ export class SeriesStore {
     return this.#version[index];
   }
 
+  lateCountAt(index: number): number {
+    return this.#lateCount[index];
+  }
+
   getBar(index: number): Bar {
     const v = this.#version[index];
     const bar: Bar = {
@@ -134,6 +140,7 @@ export class SeriesStore {
     lastTickT: number,
     flags: number,
     version = Number.NaN,
+    lateCount = 0,
   ): void {
     if (index < 0 || index > this.#length) {
       throw new RangeError(`insertAt index ${index} out of bounds [0, ${this.#length}]`);
@@ -153,8 +160,22 @@ export class SeriesStore {
       this.#lastTickT.copyWithin(index + 1, index, end);
       this.#version.copyWithin(index + 1, index, end);
       this.#flags.copyWithin(index + 1, index, end);
+      this.#lateCount.copyWithin(index + 1, index, end);
     }
-    this.#writeAt(index, time, open, high, low, close, volume, firstTickT, lastTickT, flags, version);
+    this.#writeAt(
+      index,
+      time,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      firstTickT,
+      lastTickT,
+      flags,
+      version,
+      lateCount,
+    );
     this.#length++;
     this.#enforceRetention();
   }
@@ -170,6 +191,7 @@ export class SeriesStore {
     lastTickT: number,
     flags: number,
     version = Number.NaN,
+    lateCount = 0,
   ): void {
     this.insertAt(
       this.#length,
@@ -183,6 +205,7 @@ export class SeriesStore {
       lastTickT,
       flags,
       version,
+      lateCount,
     );
   }
 
@@ -197,6 +220,7 @@ export class SeriesStore {
     lastTickT: number,
     flags: number,
     version?: number,
+    lateCount?: number,
   ): void {
     if (index < 0 || index >= this.#length) {
       throw new RangeError(`updateAt index ${index} out of bounds [0, ${this.#length})`);
@@ -211,6 +235,9 @@ export class SeriesStore {
     this.#flags[index] = flags;
     if (version !== undefined) {
       this.#version[index] = version;
+    }
+    if (lateCount !== undefined) {
+      this.#lateCount[index] = Math.min(65535, lateCount);
     }
   }
 
@@ -232,6 +259,7 @@ export class SeriesStore {
     this.#lastTickT.copyWithin(0, count, end);
     this.#version.copyWithin(0, count, end);
     this.#flags.copyWithin(0, count, end);
+    this.#lateCount.copyWithin(0, count, end);
     this.#length -= count;
   }
 
@@ -251,6 +279,7 @@ export class SeriesStore {
     lastTickT: number,
     flags: number,
     version: number,
+    lateCount: number,
   ): void {
     this.#time[index] = time;
     this.#open[index] = open;
@@ -262,6 +291,7 @@ export class SeriesStore {
     this.#lastTickT[index] = lastTickT;
     this.#flags[index] = flags;
     this.#version[index] = version;
+    this.#lateCount[index] = Math.min(65535, lateCount);
   }
 
   #grow(): void {
@@ -276,6 +306,7 @@ export class SeriesStore {
     this.#lastTickT = growFloat64(this.#lastTickT, nextCap);
     this.#version = growFloat64(this.#version, nextCap);
     this.#flags = growUint8(this.#flags, nextCap);
+    this.#lateCount = growUint16(this.#lateCount, nextCap);
     this.#capacity = nextCap;
   }
 
@@ -296,6 +327,12 @@ function growFloat64(src: Float64Array, nextCap: number): Float64Array {
 
 function growUint8(src: Uint8Array, nextCap: number): Uint8Array {
   const dst = new Uint8Array(nextCap);
+  dst.set(src);
+  return dst;
+}
+
+function growUint16(src: Uint16Array, nextCap: number): Uint16Array {
+  const dst = new Uint16Array(nextCap);
   dst.set(src);
   return dst;
 }

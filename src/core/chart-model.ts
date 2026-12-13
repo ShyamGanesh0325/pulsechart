@@ -8,6 +8,7 @@ import type {
   BandView,
   BaseScene,
   CrosshairView,
+  FeedHealthView,
   GapView,
   LegendView,
   MarkerView,
@@ -46,6 +47,7 @@ export interface ChartModelOptions {
   timezoneOffsetMin?: number;
   pricePrecision?: number;
   staleAfterMs?: number;
+  showDataQuality?: boolean;
 }
 
 export interface ChartModelEvents extends Record<string, unknown> {
@@ -72,6 +74,7 @@ export class ChartModel {
   #theme: ThemeMode;
   #timezoneOffsetMin: number;
   #staleAfterMs: number;
+  #showDataQuality: boolean;
   #connectionState: ConnectionState = 'connected';
   #lastTickAt = 0;
 
@@ -81,7 +84,7 @@ export class ChartModel {
   #width = 800;
   #height = 400;
   #crosshairPos: { x: number; y: number } | null = null;
-  #bands: Array<{ from: number; to: number; count: number }> = [];
+  #bands: Array<{ from: number; to: number; count: number; createdAt: number }> = [];
   #ranges: RangeView[] = [];
   #lastDecimals = 2;
   #destroyed = false;
@@ -93,6 +96,7 @@ export class ChartModel {
     this.#theme = options.theme ?? 'dark';
     this.#timezoneOffsetMin = options.timezoneOffsetMin ?? 0;
     this.#staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+    this.#showDataQuality = options.showDataQuality ?? true;
 
     const maxBars = options.maxBars ?? 50_000;
     this.#baseStore = new SeriesStore(maxBars);
@@ -104,7 +108,7 @@ export class ChartModel {
     this.#feedGuard.on('gap', (e) => this.#emitter.emit('gap', e));
     this.#feedGuard.on('revised', (e) => this.#emitter.emit('revised', e));
     this.#feedGuard.on('backfilled', (e) => {
-      this.#bands.push({ from: e.from, to: e.to, count: e.count });
+      this.#bands.push({ from: e.from, to: e.to, count: e.count, createdAt: Date.now() });
       this.#emitter.emit('backfilled', e);
     });
     this.#feedGuard.on('stats', (e) => this.#emitter.emit('stats', e));
@@ -121,6 +125,14 @@ export class ChartModel {
 
   setTheme(theme: ThemeMode): void {
     this.#theme = theme;
+  }
+
+  setShowDataQuality(enabled: boolean): void {
+    this.#showDataQuality = enabled;
+  }
+
+  getShowDataQuality(): boolean {
+    return this.#showDataQuality;
   }
 
   getTheme(): ThemeMode {
@@ -431,14 +443,18 @@ export class ChartModel {
         volumes[base3 + 1] = bodyW;
         volumes[base3 + 2] = this.#priceScale.volumeY(v);
 
-        if ((flags & Provenance.REVISED) !== 0) {
+        if (this.#showDataQuality && (flags & Provenance.REVISED) !== 0) {
           markers.push({ x, y: yHigh - 6, kind: 'revised' });
         }
       }
     }
 
-    const gaps = this.#buildVisibleGaps(store, startIdx, endIdx, fromTime, toTime, tfMs);
-    const bands = this.#buildVisibleBands(fromTime, toTime, tfMs);
+    const gaps = this.#showDataQuality
+      ? this.#buildVisibleGaps(store, startIdx, endIdx, fromTime, toTime, tfMs)
+      : [];
+    const bands = this.#showDataQuality
+      ? this.#buildVisibleBands(fromTime, toTime, tfMs, wallNow)
+      : [];
 
     let lastPrice: BaseScene['lastPrice'];
     if (store.length > 0) {
@@ -455,6 +471,8 @@ export class ChartModel {
       };
     }
 
+    const feedHealth = this.#showDataQuality ? this.#buildFeedHealth(now) : undefined;
+
     return {
       width: this.#width,
       height: this.#height,
@@ -470,6 +488,8 @@ export class ChartModel {
       priceLabels,
       timeLabels,
       lastPrice,
+      feedHealth,
+      showDataQuality: this.#showDataQuality,
       newSinceDetached: this.#timeScale.newSinceDetached,
       followLive: this.#timeScale.followLive,
     };
@@ -500,11 +520,21 @@ export class ChartModel {
           priceText: this.#priceScale.formatValue(priceAtCursor, decimals),
           timeText: formatFullTime(snappedBar.time, this.#timezoneOffsetMin),
         };
-        legend = this.#buildLegend(snappedBar, store.flagsAt(snappedIdx), decimals);
+        legend = this.#buildLegend(
+          snappedBar,
+          store.flagsAt(snappedIdx),
+          store.lateCountAt(snappedIdx),
+          decimals,
+        );
       }
     } else if (store.length > 0) {
       const lastIdx = store.length - 1;
-      legend = this.#buildLegend(store.getBar(lastIdx), store.flagsAt(lastIdx), decimals);
+      legend = this.#buildLegend(
+        store.getBar(lastIdx),
+        store.flagsAt(lastIdx),
+        store.lateCountAt(lastIdx),
+        decimals,
+      );
     }
 
     return {
@@ -574,7 +604,7 @@ export class ChartModel {
     return dPrev <= dNext ? ins - 1 : ins;
   }
 
-  #buildLegend(bar: Bar, flags: number, decimals: number): LegendView {
+  #buildLegend(bar: Bar, flags: number, lateCount: number, decimals: number): LegendView {
     return {
       symbol: this.#symbol,
       timeframe: this.#timeframe,
@@ -584,7 +614,7 @@ export class ChartModel {
       low: this.#priceScale.formatValue(bar.low, decimals),
       close: this.#priceScale.formatValue(bar.close, decimals),
       volume: bar.volume.toFixed(2),
-      provenanceText: formatProvenance(flags),
+      provenanceText: this.#showDataQuality ? formatProvenance(flags, lateCount) : '',
       isUp: bar.close >= bar.open,
     };
   }
@@ -624,16 +654,32 @@ export class ChartModel {
     return gaps;
   }
 
-  #buildVisibleBands(fromTime: number, toTime: number, tfMs: number): BandView[] {
+  #buildVisibleBands(fromTime: number, toTime: number, tfMs: number, wallNow: number): BandView[] {
     const bands: BandView[] = [];
     for (let i = 0; i < this.#bands.length; i++) {
       const b = this.#bands[i];
       if (b.to < fromTime || b.from > toTime) continue;
       const x0 = this.#timeScale.x((b.from - 0.5 * tfMs) / tfMs);
       const x1 = this.#timeScale.x((b.to + 0.5 * tfMs) / tfMs);
-      bands.push({ x0, x1, label: `reconnected · ${b.count} bars backfilled` });
+      bands.push({
+        x0,
+        x1,
+        label: `reconnected · ${b.count} bars backfilled`,
+        faded: wallNow - b.createdAt >= 30_000,
+      });
     }
     return bands;
+  }
+
+  #buildFeedHealth(now: number): FeedHealthView {
+    if (this.#connectionState === 'reconnecting' || this.#connectionState === 'disconnected') {
+      return { status: 'reconnecting', label: '○ Reconnecting' };
+    }
+    if (this.isStale(now)) {
+      const staleSec = Math.max(1, Math.floor((now - this.#lastTickAt) / 1000));
+      return { status: 'stale', label: `◐ Stale ${staleSec}s` };
+    }
+    return { status: 'live', label: '● Live' };
   }
 
   #emitViewChange(): void {
@@ -646,12 +692,18 @@ export class ChartModel {
   }
 }
 
-function formatProvenance(flags: number): string {
+function formatProvenance(flags: number, lateCount: number): string {
   const parts: string[] = [];
   if (flags & Provenance.LIVE) parts.push('live');
   if (flags & Provenance.HISTORY) parts.push('history');
-  if (flags & Provenance.REVISED) parts.push('revised');
   if (flags & Provenance.BACKFILLED) parts.push('backfilled');
+  if (flags & Provenance.REVISED) {
+    parts.push(
+      lateCount > 0
+        ? `revised by ${lateCount} late tick${lateCount === 1 ? '' : 's'}`
+        : 'revised by late ticks',
+    );
+  }
   return parts.length > 0 ? parts.join(' · ') : 'unknown';
 }
 

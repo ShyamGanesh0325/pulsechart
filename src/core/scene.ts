@@ -24,6 +24,12 @@ export interface BandView {
   x0: number;
   x1: number;
   label: string;
+  faded: boolean;
+}
+
+export interface FeedHealthView {
+  status: 'live' | 'stale' | 'reconnecting' | 'disconnected';
+  label: string;
 }
 
 export interface MarkerView {
@@ -109,6 +115,8 @@ export interface BaseScene {
   priceLabels: PriceLabelView[];
   timeLabels: TimeLabelView[];
   lastPrice?: LastPriceView;
+  feedHealth?: FeedHealthView;
+  showDataQuality: boolean;
   newSinceDetached: number;
   followLive: boolean;
 }
