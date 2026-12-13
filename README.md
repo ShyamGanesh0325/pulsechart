@@ -4,7 +4,6 @@
 > Zero runtime dependencies. Pure-TS core with no DOM, a Canvas2D renderer, and a thin web host.  
 > Designed so the core can be ported line-for-line to Dart/Flutter.
 
-![demo](docs/demo.gif)
 
 ---
 
