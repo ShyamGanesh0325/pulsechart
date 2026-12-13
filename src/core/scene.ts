@@ -47,6 +47,7 @@ export interface LastPriceView {
   text: string;
   stale: boolean;
   countdown: string;
+  isUp: boolean;
 }
 
 export interface CrosshairView {

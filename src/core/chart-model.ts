@@ -443,6 +443,7 @@ export class ChartModel {
     let lastPrice: BaseScene['lastPrice'];
     if (store.length > 0) {
       const lastIdx = store.length - 1;
+      const open = store.openAt(lastIdx);
       const close = store.closeAt(lastIdx);
       const lastBarTime = store.timeAt(lastIdx);
       lastPrice = {
@@ -450,6 +451,7 @@ export class ChartModel {
         text: this.#priceScale.formatValue(close, decimals),
         stale: this.isStale(now),
         countdown: formatCountdown(lastBarTime + tfMs - wallNow),
+        isUp: close >= open,
       };
     }
 

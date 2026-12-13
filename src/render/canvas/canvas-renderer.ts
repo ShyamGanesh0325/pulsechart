@@ -312,8 +312,9 @@ export class CanvasRenderer {
     if (scene.lastPrice) {
       const lp = scene.lastPrice;
       const y = snapHalf(lp.y);
+      const lpColor = lp.stale ? palette.lastPriceStaleBg : lp.isUp ? palette.up : palette.down;
       ctx.save();
-      ctx.strokeStyle = lp.stale ? palette.lastPriceStaleBg : palette.lastPriceBg;
+      ctx.strokeStyle = lpColor;
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -340,11 +341,19 @@ export class CanvasRenderer {
     ctx.lineTo(axisX, snapHalf(plot.y + plot.h));
     ctx.stroke();
 
+    const pillH = 28;
+    const pillY = scene.lastPrice
+      ? clamp(scene.lastPrice.y - pillH * 0.5, plot.y, plot.y + plot.h - pillH)
+      : -1;
+
     ctx.fillStyle = palette.axisText;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     for (let i = 0; i < scene.priceLabels.length; i++) {
       const pl = scene.priceLabels[i];
+      if (scene.lastPrice && pl.y + 7 >= pillY && pl.y - 7 <= pillY + pillH) {
+        continue;
+      }
       ctx.fillText(pl.text, axisX + 6, pl.y);
     }
 
@@ -361,9 +370,8 @@ export class CanvasRenderer {
     // 11. Last-price pill + countdown on price axis
     if (scene.lastPrice) {
       const lp = scene.lastPrice;
-      const pillH = 28;
-      const pillY = clamp(lp.y - pillH * 0.5, plot.y, plot.y + plot.h - pillH);
-      ctx.fillStyle = lp.stale ? palette.lastPriceStaleBg : palette.lastPriceBg;
+      const lpColor = lp.stale ? palette.lastPriceStaleBg : lp.isUp ? palette.up : palette.down;
+      ctx.fillStyle = lpColor;
       ctx.fillRect(axisX + 1, pillY, Math.max(0, axisW - 2), pillH);
 
       ctx.fillStyle = palette.lastPriceText;
@@ -425,11 +433,11 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.restore();
 
-      // Price pill on right axis
+      // Price pill on right axis (tall opaque pill masks any regular label underneath)
       const axisX = plot.x + plot.w;
       const axisW = scene.width - axisX;
       ctx.fillStyle = palette.crosshairLabelBg;
-      ctx.fillRect(axisX + 1, cy - 9, Math.max(0, axisW - 2), 18);
+      ctx.fillRect(axisX + 1, cy - 10, Math.max(0, axisW - 2), 20);
       ctx.fillStyle = palette.crosshairLabelText;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
