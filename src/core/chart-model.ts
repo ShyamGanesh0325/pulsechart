@@ -4,6 +4,7 @@ import { Aggregator } from './aggregator';
 import { Emitter, type Listener, type Unsubscribe } from './emitter';
 import { FeedGuard } from './feed-guard';
 import { PriceScale, type MeasureTextFn } from './price-scale';
+import { computeRangeStats, type RangeStats } from './range-stats';
 import type {
   BandView,
   BaseScene,
@@ -55,10 +56,21 @@ export interface ChartModelEvents extends Record<string, unknown> {
   gap: GapEvent;
   revised: RevisedEvent;
   backfilled: BackfilledEvent;
-  rangeSelect: RangeView | null;
+  rangeSelect: RangeStats | null;
   viewChange: { from: number; to: number; timeframe: string };
   stats: FeedStats;
 }
+
+interface StoredRange {
+  id: number;
+  fromTime: number;
+  toTime: number;
+  pinned: boolean;
+  liveEdge: boolean;
+  stats: RangeStats;
+}
+
+const MAX_PINNED_RANGES = 5;
 
 export class ChartModel {
   #baseStore: SeriesStore;
@@ -85,7 +97,9 @@ export class ChartModel {
   #height = 400;
   #crosshairPos: { x: number; y: number } | null = null;
   #bands: Array<{ from: number; to: number; count: number; createdAt: number }> = [];
-  #ranges: RangeView[] = [];
+  #activeRange: StoredRange | null = null;
+  #pinnedRanges: StoredRange[] = [];
+  #nextRangeId = 1;
   #lastDecimals = 2;
   #destroyed = false;
 
@@ -123,7 +137,8 @@ export class ChartModel {
     this.#seriesName = info.name;
     if (changed) {
       this.#bands = [];
-      this.#ranges = [];
+      this.#activeRange = null;
+      this.#pinnedRanges = [];
       this.#lastTickAt = 0;
       this.#crosshairPos = null;
       this.#feedGuard.reset(info.symbol);
@@ -177,6 +192,8 @@ export class ChartModel {
 
   setHistory(bars: Bar[]): void {
     this.#bands = [];
+    this.#activeRange = null;
+    this.#pinnedRanges = [];
     this.#feedGuard.setHistory(bars);
     this.#aggregator.rebuildAll();
 
@@ -203,6 +220,7 @@ export class ChartModel {
       const lastL = this.#timeScale.timeToL(activeAfter.timeAt(activeAfter.length - 1));
       this.#timeScale.onBarAppended(lastL);
     }
+    this.#refreshLiveRanges();
   }
 
   pushBar(bar: Bar, now = Date.now()): void {
@@ -220,12 +238,14 @@ export class ChartModel {
       const lastL = this.#timeScale.timeToL(activeAfter.timeAt(activeAfter.length - 1));
       this.#timeScale.onBarAppended(lastL);
     }
+    this.#refreshLiveRanges();
   }
 
   mergeHistory(bars: Bar[]): void {
     const mut = this.#feedGuard.mergeHistory(bars);
     if (!mut) return;
     this.#aggregator.onBaseUpdate(mut.fromTime, mut.toTime);
+    this.#refreshLiveRanges();
   }
 
   setTimeframe(tf: string): void {
@@ -236,6 +256,7 @@ export class ChartModel {
     const firstTime = store.length > 0 ? store.timeAt(0) : undefined;
     const lastTime = store.length > 0 ? store.timeAt(store.length - 1) : undefined;
     this.#timeScale.switchTimeframe(newTfMs, lastTime, firstTime);
+    this.#refreshRangeVolatilityTf();
     this.#emitViewChange();
   }
 
@@ -300,6 +321,117 @@ export class ChartModel {
   clearCrosshair(): void {
     this.#crosshairPos = null;
     this.#emitter.emit('crosshair', null);
+  }
+
+  setRangeByPixels(x0: number, x1: number, finalize = false): RangeStats | null {
+    const tfMs = this.#timeScale.tfMs;
+    const t0 = this.#timeScale.L(x0) * tfMs;
+    const t1 = this.#timeScale.L(x1) * tfMs;
+    const fromTime = Math.min(t0, t1);
+    const toTime = Math.max(t0, t1);
+
+    const stats = computeRangeStats(
+      this.#baseStore,
+      this.#feedGuard.getGaps(),
+      fromTime,
+      toTime,
+      this.#baseInterval,
+      tfMs,
+    );
+    const lastBaseTime =
+      this.#baseStore.length > 0 ? this.#baseStore.timeAt(this.#baseStore.length - 1) : -Infinity;
+    const id = this.#activeRange ? this.#activeRange.id : this.#nextRangeId++;
+
+    this.#activeRange = {
+      id,
+      fromTime,
+      toTime,
+      pinned: false,
+      liveEdge: toTime >= lastBaseTime,
+      stats,
+    };
+
+    if (finalize) {
+      this.#emitter.emit('rangeSelect', { ...stats });
+    }
+    return { ...stats };
+  }
+
+  updateRangeEdgeByPixels(
+    id: number,
+    edge: 'left' | 'right',
+    x: number,
+    finalize = false,
+  ): RangeStats | null {
+    const target = this.#findRange(id);
+    if (!target) return null;
+
+    const tfMs = this.#timeScale.tfMs;
+    const t = this.#timeScale.L(x) * tfMs;
+    const nextFrom = edge === 'left' ? Math.min(t, target.toTime) : Math.min(target.fromTime, t);
+    const nextTo = edge === 'left' ? Math.max(t, target.toTime) : Math.max(target.fromTime, t);
+
+    target.fromTime = nextFrom;
+    target.toTime = nextTo;
+    const lastBaseTime =
+      this.#baseStore.length > 0 ? this.#baseStore.timeAt(this.#baseStore.length - 1) : -Infinity;
+    target.liveEdge = nextTo >= lastBaseTime;
+    target.stats = computeRangeStats(
+      this.#baseStore,
+      this.#feedGuard.getGaps(),
+      nextFrom,
+      nextTo,
+      this.#baseInterval,
+      tfMs,
+    );
+
+    if (finalize) {
+      this.#emitter.emit('rangeSelect', { ...target.stats });
+    }
+    return { ...target.stats };
+  }
+
+  pinRange(id?: number): boolean {
+    if (id !== undefined) {
+      const pinnedIdx = this.#pinnedRanges.findIndex((r) => r.id === id);
+      if (pinnedIdx >= 0) return true;
+      if (!this.#activeRange || this.#activeRange.id !== id) return false;
+    }
+    if (!this.#activeRange) return false;
+
+    if (this.#pinnedRanges.length >= MAX_PINNED_RANGES) {
+      this.#pinnedRanges.shift();
+    }
+    const pinned: StoredRange = { ...this.#activeRange, pinned: true };
+    this.#pinnedRanges.push(pinned);
+    this.#activeRange = null;
+    this.#emitter.emit('rangeSelect', { ...pinned.stats });
+    return true;
+  }
+
+  removeRange(id: number): void {
+    if (this.#activeRange && this.#activeRange.id === id) {
+      this.#activeRange = null;
+      this.#emitter.emit('rangeSelect', null);
+      return;
+    }
+    const idx = this.#pinnedRanges.findIndex((r) => r.id === id);
+    if (idx >= 0) {
+      this.#pinnedRanges.splice(idx, 1);
+    }
+  }
+
+  clearRanges(): void {
+    if (this.#activeRange) {
+      this.#activeRange = null;
+      this.#emitter.emit('rangeSelect', null);
+    }
+  }
+
+  getRanges(): RangeStats[] {
+    const out = this.#pinnedRanges.map((r) => ({ ...r.stats }));
+    if (this.#activeRange) out.push({ ...this.#activeRange.stats });
+    return out;
   }
 
   getStats(): FeedStats {
@@ -553,6 +685,14 @@ export class ChartModel {
       );
     }
 
+    const ranges: RangeView[] = [];
+    for (let i = 0; i < this.#pinnedRanges.length; i++) {
+      ranges.push(this.#toRangeView(this.#pinnedRanges[i], tfMs));
+    }
+    if (this.#activeRange) {
+      ranges.push(this.#toRangeView(this.#activeRange, tfMs));
+    }
+
     return {
       width,
       height,
@@ -560,7 +700,7 @@ export class ChartModel {
       theme: this.#theme,
       crosshair,
       legend,
-      ranges: this.#ranges.map((r) => ({ ...r })),
+      ranges,
     };
   }
 
@@ -571,7 +711,82 @@ export class ChartModel {
     this.#feedGuard.clearListeners();
     this.#baseStore.clear();
     this.#bands = [];
-    this.#ranges = [];
+    this.#activeRange = null;
+    this.#pinnedRanges = [];
+  }
+
+  #findRange(id: number): StoredRange | null {
+    if (this.#activeRange && this.#activeRange.id === id) return this.#activeRange;
+    for (let i = 0; i < this.#pinnedRanges.length; i++) {
+      if (this.#pinnedRanges[i].id === id) return this.#pinnedRanges[i];
+    }
+    return null;
+  }
+
+  #refreshLiveRanges(): void {
+    if (this.#baseStore.length === 0) return;
+    const lastBaseTime = this.#baseStore.timeAt(this.#baseStore.length - 1);
+    const tfMs = this.#timeScale.tfMs;
+    const gaps = this.#feedGuard.getGaps();
+
+    const updateIfLive = (r: StoredRange | null) => {
+      if (!r || !r.liveEdge) return;
+      if (lastBaseTime > r.toTime) {
+        r.toTime = lastBaseTime;
+      }
+      r.stats = computeRangeStats(
+        this.#baseStore,
+        gaps,
+        r.fromTime,
+        r.toTime,
+        this.#baseInterval,
+        tfMs,
+      );
+    };
+
+    updateIfLive(this.#activeRange);
+    for (let i = 0; i < this.#pinnedRanges.length; i++) {
+      updateIfLive(this.#pinnedRanges[i]);
+    }
+  }
+
+  #refreshRangeVolatilityTf(): void {
+    const tfRatio = this.#baseInterval > 0 ? Math.max(1, this.#timeScale.tfMs / this.#baseInterval) : 1;
+    const scale = Math.sqrt(tfRatio);
+    if (this.#activeRange) {
+      this.#activeRange.stats.volatilityTf = this.#activeRange.stats.volatility * scale;
+    }
+    for (let i = 0; i < this.#pinnedRanges.length; i++) {
+      this.#pinnedRanges[i].stats.volatilityTf = this.#pinnedRanges[i].stats.volatility * scale;
+    }
+  }
+
+  #toRangeView(r: StoredRange, tfMs: number): RangeView {
+    const x0 = this.#timeScale.x(r.fromTime / tfMs);
+    const x1 = this.#timeScale.x(r.toTime / tfMs);
+    const s = r.stats;
+    return {
+      id: r.id,
+      x0: Math.min(x0, x1),
+      x1: Math.max(x0, x1),
+      fromTime: r.fromTime,
+      toTime: r.toTime,
+      pinned: r.pinned,
+      deltaAbs: s.deltaAbs,
+      deltaPct: s.deltaPct,
+      high: s.high,
+      low: s.low,
+      maxDrawdownPct: s.maxDrawdownPct,
+      maxRunupPct: s.maxRunupPct,
+      volatility: s.volatility,
+      volatilityTf: s.volatilityTf,
+      vwap: s.vwap,
+      totalVolume: s.totalVolume,
+      bars: s.bars,
+      gaps: s.gaps,
+      revisedBars: s.revisedBars,
+      backfilledBars: s.backfilledBars,
+    };
   }
 
   #activeStore(): SeriesStore {

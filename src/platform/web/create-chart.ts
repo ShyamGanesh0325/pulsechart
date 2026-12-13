@@ -179,7 +179,6 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   let cssW = container.clientWidth;
   let cssH = container.clientHeight;
   let dpr = window.devicePixelRatio || 1;
-  let draftRangeX: { x0: number; x1: number } | null = null;
 
   const scheduler = new RenderScheduler(
     (doBase, doOverlay) => {
@@ -211,28 +210,6 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
 
       if (doOverlay) {
         const overlayScene = model.buildOverlayScene(cssW, cssH);
-        if (draftRangeX) {
-          overlayScene.ranges.push({
-            x0: draftRangeX.x0,
-            x1: draftRangeX.x1,
-            fromTime: 0,
-            toTime: 0,
-            pinned: false,
-            deltaAbs: 0,
-            deltaPct: 0,
-            high: 0,
-            low: 0,
-            maxDrawdownPct: 0,
-            maxRunupPct: 0,
-            volatility: 0,
-            vwap: 0,
-            totalVolume: 0,
-            bars: 0,
-            gaps: 0,
-            revisedBars: 0,
-            backfilledBars: 0,
-          });
-        }
         renderer.paintOverlay(overlayScene);
       }
     },
@@ -257,9 +234,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   const cleanupGestures = attachGestures(wrapper, overlayCanvas, model, invalidate, {
     addListener,
     setTimeout: trackTimeout,
-    onRangePreview: (x0, x1) => {
-      draftRangeX = x0 !== null && x1 !== null ? { x0, x1 } : null;
-    },
+    getRangeHitTargets: () => renderer?.getRangeHitTargets() ?? [],
   });
   disposers.push(cleanupGestures);
 

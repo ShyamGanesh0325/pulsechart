@@ -9,6 +9,7 @@ export {
 } from './platform/web/create-chart';
 export type { FrameCounts, RenderLayer } from './platform/web/scheduler';
 export type { ChartModelEvents } from './core/chart-model';
+export type { RangeStats } from './core/range-stats';
 export type { Listener, Unsubscribe } from './core/emitter';
 export type {
   BackfilledEvent,

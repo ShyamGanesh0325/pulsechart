@@ -1,6 +1,7 @@
 // Unified Pointer Events, wheel, and keyboard input handler (pan, pinch, long-press, shift-drag).
 
 import type { ChartModel } from '../../core/chart-model';
+import type { RangeHitTarget } from '../../render/canvas/canvas-renderer';
 import type { RenderLayer } from './scheduler';
 
 export interface GestureHooks {
@@ -11,7 +12,7 @@ export interface GestureHooks {
     options?: AddEventListenerOptions | boolean,
   ) => void;
   setTimeout: (cb: () => void, ms: number) => () => void;
-  onRangePreview?: (x0: number | null, x1: number | null) => void;
+  getRangeHitTargets?: () => RangeHitTarget[];
 }
 
 interface PointerState {
@@ -35,9 +36,11 @@ export function attachGestures(
 ): () => void {
   const pointers = new Map<number, PointerState>();
 
-  let mode: 'idle' | 'pan' | 'range' | 'crosshair' | 'pinch' = 'idle';
+  let mode: 'idle' | 'pan' | 'range' | 'rangeEdge' | 'crosshair' | 'pinch' = 'idle';
   let dragStartX = 0;
   let lastX = 0;
+  let editingRangeId = 0;
+  let editingEdge: 'left' | 'right' = 'left';
   let prevPinchDist = 0;
   let prevPinchCentroidX = 0;
 
@@ -86,6 +89,36 @@ export function attachGestures(
       dragStartX = x;
       lastX = x;
 
+      // Hit-test range cards (pin / close) and edge handles
+      const targets = hooks.getRangeHitTargets?.() ?? [];
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        if (inRect(x, y, t.pinRect)) {
+          model.pinRange(t.id);
+          invalidate('overlay');
+          return;
+        }
+        if (inRect(x, y, t.closeRect)) {
+          model.removeRange(t.id);
+          invalidate('overlay');
+          return;
+        }
+        if (y >= t.plotY && y <= t.plotY + t.plotH) {
+          if (Math.abs(x - t.leftHandleX) <= 6) {
+            mode = 'rangeEdge';
+            editingRangeId = t.id;
+            editingEdge = 'left';
+            return;
+          }
+          if (Math.abs(x - t.rightHandleX) <= 6) {
+            mode = 'rangeEdge';
+            editingRangeId = t.id;
+            editingEdge = 'right';
+            return;
+          }
+        }
+      }
+
       if (e.pointerType === 'touch') {
         // Double-tap detection
         const now = performance.now();
@@ -116,7 +149,7 @@ export function attachGestures(
         }, LONG_PRESS_MS);
       } else if (e.shiftKey) {
         mode = 'range';
-        hooks.onRangePreview?.(x, x);
+        model.setRangeByPixels(x, x, false);
         invalidate('overlay');
       } else {
         mode = 'pan';
@@ -162,7 +195,7 @@ export function attachGestures(
       if (mode === 'crosshair') {
         if (Math.abs(x - dragStartX) > LONG_PRESS_MAX_MOVE_PX) {
           mode = 'range';
-          hooks.onRangePreview?.(dragStartX, x);
+          model.setRangeByPixels(dragStartX, x, false);
         } else {
           model.setCrosshair(x, y);
         }
@@ -171,7 +204,13 @@ export function attachGestures(
       }
 
       if (mode === 'range') {
-        hooks.onRangePreview?.(dragStartX, x);
+        model.setRangeByPixels(dragStartX, x, false);
+        invalidate('overlay');
+        return;
+      }
+
+      if (mode === 'rangeEdge') {
+        model.updateRangeEdgeByPixels(editingRangeId, editingEdge, x, false);
         invalidate('overlay');
         return;
       }
@@ -213,7 +252,12 @@ export function attachGestures(
     }
     if (pointers.size === 0) {
       if (mode === 'range') {
-        hooks.onRangePreview?.(null, null);
+        const { x } = toLocal(e);
+        model.setRangeByPixels(dragStartX, x, true);
+        invalidate('overlay');
+      } else if (mode === 'rangeEdge') {
+        const { x } = toLocal(e);
+        model.updateRangeEdgeByPixels(editingRangeId, editingEdge, x, true);
         invalidate('overlay');
       }
       mode = 'idle';
@@ -296,7 +340,7 @@ export function attachGestures(
         break;
       case 'Escape':
         e.preventDefault();
-        hooks.onRangePreview?.(null, null);
+        model.clearRanges();
         model.clearCrosshair();
         invalidate('overlay');
         break;
@@ -331,4 +375,12 @@ export function attachGestures(
     }
     pointers.clear();
   };
+}
+
+function inRect(
+  x: number,
+  y: number,
+  r: { x: number; y: number; w: number; h: number },
+): boolean {
+  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }

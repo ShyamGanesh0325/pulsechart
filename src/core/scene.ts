@@ -77,6 +77,7 @@ export interface LegendView {
 }
 
 export interface RangeView {
+  id: number;
   x0: number;
   x1: number;
   fromTime: number;
@@ -89,6 +90,7 @@ export interface RangeView {
   maxDrawdownPct: number;
   maxRunupPct: number;
   volatility: number;
+  volatilityTf: number;
   vwap: number;
   totalVolume: number;
   bars: number;
