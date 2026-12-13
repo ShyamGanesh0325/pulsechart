@@ -270,8 +270,26 @@ async function bootstrap(): Promise<void> {
 
 void bootstrap();
 
-sourceSelect.addEventListener('change', () => {
-  sourceKind = sourceSelect.value === 'td' ? 'td' : 'mock';
+sourceSelect.addEventListener('change', async () => {
+  const wanted = sourceSelect.value === 'td' ? 'td' : 'mock';
+  if (wanted === 'td') {
+    try {
+      const res = await fetch('http://localhost:8787/td/health');
+      const data = (await res.json()) as { keyConfigured?: boolean };
+      if (!data.keyConfigured) {
+        sourceSelect.value = 'mock';
+        sourceAttribEl.textContent =
+          'Twelve Data proxy not running on :8787 — stop npm run server and run npm run server:td';
+        return;
+      }
+    } catch {
+      sourceSelect.value = 'mock';
+      sourceAttribEl.textContent =
+        'Twelve Data proxy unreachable on :8787 — run npm run server:td';
+      return;
+    }
+  }
+  sourceKind = wanted;
   clearGapBackfillState();
   syncSourceUi();
   chart?.setSeries({ symbol: currentSymbol });

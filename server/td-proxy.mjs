@@ -227,6 +227,7 @@ let upstreamReconnectTimer = null;
 let upstreamAttempt = 0;
 const subscribedUpstreamSymbols = new Set();
 const lastDayVolume = new Map(); // symbol -> number
+const rawWsLogCounts = new Map(); // symbol -> number (first 5 per symbol)
 
 function desiredTdSymbols() {
   const syms = new Set();
@@ -297,7 +298,14 @@ function ensureUpstream() {
 
   ws.onmessage = (evt) => {
     try {
-      const msg = JSON.parse(String(evt.data));
+      const rawStr = String(evt.data);
+      const msg = JSON.parse(rawStr);
+      const symKey = msg.symbol ? String(msg.symbol) : String(msg.event ?? 'unknown');
+      const seen = rawWsLogCounts.get(symKey) ?? 0;
+      if (seen < 5) {
+        rawWsLogCounts.set(symKey, seen + 1);
+        console.log(`[td-proxy] raw upstream ws (${symKey} #${seen + 1}): ${rawStr}`);
+      }
       if (msg.event === 'heartbeat') return;
       if (msg.event === 'subscribe-status') {
         if (Array.isArray(msg.fails) && msg.fails.length > 0) {
@@ -331,6 +339,9 @@ function ensureUpstream() {
             symbol: sym,
           },
         });
+        if (seen < 5) {
+          console.log(`[td-proxy] forwarded tick (${sym} #${seen + 1}): ${payload}`);
+        }
         for (const [clientWs, clientSym] of tdClients.entries()) {
           if (clientWs.readyState === WebSocket.OPEN && clientSym === sym) {
             clientWs.send(payload);
