@@ -16,6 +16,24 @@ npm run server   # Starts mock WebSocket + HTTP history server on :8787
 npm run dev      # Starts Vite demo on :5173 (auto-falls back to SimulatedFeed if :8787 is down)
 ```
 
+### Using Twelve Data (Live Market Data)
+
+1. Copy `.env.example` to `.env.local` and set your API key:
+   ```bash
+   cp .env.example .env.local
+   # edit .env.local: TWELVEDATA_API_KEY=your_key_here
+   ```
+2. Start the key-hiding Node proxy and the Vite demo:
+   ```bash
+   npm run server:td   # Loads .env.local via node --env-file=.env.local on :8787
+   npm run dev         # Demo detects /td/health keyConfigured:true and defaults to Twelve Data
+   ```
+
+**Why a Node proxy?**  
+The Twelve Data API key must **never** reach the browser (where it would be exposed in DevTools, network requests, and bundles). `server/td-proxy.mjs` keeps `TWELVEDATA_API_KEY` on the server, caches `/td/history` responses for 15s (max 1 upstream call per symbol per 8s for credit protection), and maintains a single upstream WebSocket relay (`/td/ws`) with heartbeats and backoff.
+
+> **Note on crypto volume:** Twelve Data's live crypto quote stream does not include per-tick trade sizes; `td-proxy.mjs` computes positive `day_volume` deltas when present (else `0`), while historical volume bars come from `/td/history`.
+
 Other scripts:
 - `npm test` — run core Vitest suite (Node environment, no DOM)
 - `npm run typecheck:core` — verify `src/core/**` compiles with `lib: ["ES2020"]` and zero DOM types
@@ -133,6 +151,7 @@ chart.destroy();
 
 ## Data Hygiene & Honest Limits
 
+- **API keys never reach the browser:** `TWELVEDATA_API_KEY` lives only in `.env.local` (gitignored) and is read exclusively by `server/td-proxy.mjs`. The browser only talks to local `/td/history` and `/td/ws` endpoints.
 - Raw series live in closure-private typed arrays (`#private` fields) inside the chart instance — no globals, no `data-*` attributes, no hidden DOM tables.
 - Only the visible window is processed into a `SceneModel`, which contains pixel coordinates rather than raw records.
 - **Honest limit:** Anything delivered to a browser can be read by its user (DevTools, network tab, memory). Real data protection requires server-side entitlements, delayed/partial feeds, rate limiting, and optional watermarks.

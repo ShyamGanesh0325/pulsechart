@@ -9,6 +9,7 @@ import {
   type ThemeMode,
 } from '../src/index';
 import { SimulatedFeed } from './simulated-feed';
+import { TdFeed } from './td-feed';
 import type { FeedClient } from './ws-feed';
 import { WsFeed } from './ws-feed';
 
@@ -17,6 +18,8 @@ const devCounterEl = document.getElementById('dev-counter')!;
 const healthPillEl = document.getElementById('health-pill')!;
 const statsKvEl = document.getElementById('stats-kv')!;
 const resKvEl = document.getElementById('res-kv')!;
+const sourceSelect = document.getElementById('source-select') as HTMLSelectElement;
+const sourceAttribEl = document.getElementById('source-attrib')!;
 const symbolSelect = document.getElementById('symbol-select') as HTMLSelectElement;
 const themeBtn = document.getElementById('theme-btn') as HTMLButtonElement;
 const fitBtn = document.getElementById('fit-btn') as HTMLButtonElement;
@@ -37,7 +40,8 @@ const tfButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data
 
 let chart: ChartApi | null = null;
 let feed: FeedClient | null = null;
-let feedMode: 'WS' | 'Sim' = 'WS';
+let sourceKind: 'td' | 'mock' = 'mock';
+let feedMode: 'TD' | 'WS' | 'Sim' = 'WS';
 let connState: ConnectionState = 'connected';
 let currentSymbol = symbolSelect.value;
 let currentTf = '1m';
@@ -104,9 +108,31 @@ function mountChart(): void {
   chart.on('gap', ({ from, to }) => scheduleGapBackfill(from, to));
 }
 
+function syncSourceUi(): void {
+  const isTd = sourceKind === 'td';
+  const symbols = isTd ? ['BTC/USD', 'ETH/USD'] : ['BTC-USD', 'ETH-USD'];
+  symbolSelect.innerHTML = symbols.map((s) => `<option value="${s}">${s}</option>`).join('');
+  if (!symbols.includes(currentSymbol)) {
+    currentSymbol = symbols[0];
+  }
+  symbolSelect.value = currentSymbol;
+
+  dupSlider.disabled = isTd;
+  oooSlider.disabled = isTd;
+  dropMinBtn.disabled = isTd;
+  killConnBtn.disabled = isTd;
+  const chaosTitle = isTd ? 'mock only' : '';
+  for (const el of [dupSlider, oooSlider, dropMinBtn, killConnBtn]) {
+    el.title = chaosTitle;
+    el.style.opacity = isTd ? '0.45' : '1';
+  }
+  sourceAttribEl.textContent = isTd
+    ? 'Source: Twelve Data (live via key-hiding proxy)'
+    : `Source: ${feedMode === 'Sim' ? 'Simulated (in-browser)' : 'Mock WS'}`;
+}
+
 function startFeed(): void {
   feed?.destroy();
-  feedMode = 'WS';
 
   const handlers = {
     onHistory: (bars: Parameters<ChartApi['setHistory']>[0]) => {
@@ -126,7 +152,11 @@ function startFeed(): void {
       updateHealthPill();
     },
     onFallback: () => {
+      sourceKind = 'mock';
+      sourceSelect.value = 'mock';
       feedMode = 'Sim';
+      syncSourceUi();
+      chart?.setSeries({ symbol: currentSymbol });
       const sim = new SimulatedFeed(handlers);
       sim.setChaos({
         duplicatePct: Number(dupSlider.value),
@@ -138,6 +168,17 @@ function startFeed(): void {
     },
   };
 
+  if (sourceKind === 'td') {
+    feedMode = 'TD';
+    syncSourceUi();
+    const td = new TdFeed(handlers);
+    feed = td;
+    td.start(currentSymbol);
+    return;
+  }
+
+  feedMode = 'WS';
+  syncSourceUi();
   const ws = new WsFeed(handlers);
   ws.setChaos({
     duplicatePct: Number(dupSlider.value),
@@ -203,10 +244,39 @@ function updateResourceDisplay(): void {
   updateHealthPill();
 }
 
-mountChart();
-startFeed();
-if (chart) renderStats(chart.getStats());
-window.setInterval(updateResourceDisplay, 250);
+async function bootstrap(): Promise<void> {
+  try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 1200);
+    const res = await fetch('http://localhost:8787/td/health', { signal: ctrl.signal });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as { keyConfigured?: boolean };
+      if (data.keyConfigured) {
+        sourceKind = 'td';
+        sourceSelect.value = 'td';
+      }
+    }
+  } catch {
+    // Proxy unreachable -> default to mock (which falls back to SimulatedFeed)
+  }
+
+  syncSourceUi();
+  mountChart();
+  startFeed();
+  if (chart) renderStats(chart.getStats());
+  window.setInterval(updateResourceDisplay, 250);
+}
+
+void bootstrap();
+
+sourceSelect.addEventListener('change', () => {
+  sourceKind = sourceSelect.value === 'td' ? 'td' : 'mock';
+  clearGapBackfillState();
+  syncSourceUi();
+  chart?.setSeries({ symbol: currentSymbol });
+  startFeed();
+});
 
 symbolSelect.addEventListener('change', () => {
   currentSymbol = symbolSelect.value;

@@ -20,7 +20,8 @@
     "build": "vite build",
     "test": "vitest run",
     "typecheck:core": "tsc -p tsconfig.core.json --noEmit",
-    "server": "node server/mock-server.mjs"
+    "server": "node server/mock-server.mjs",
+    "server:td": "node --env-file=.env.local server/td-proxy.mjs"
   },
   "license": "MIT",
   "devDependencies": {

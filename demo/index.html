@@ -186,6 +186,10 @@
     <div class="app">
       <header class="header">
         <strong>PulseChart</strong>
+        <select id="source-select" title="Data source">
+          <option value="td">Twelve Data (live)</option>
+          <option value="mock" selected>Mock (chaos)</option>
+        </select>
         <select id="symbol-select">
           <option value="BTC-USD">BTC-USD</option>
           <option value="ETH-USD">ETH-USD</option>
@@ -277,6 +281,21 @@
           </section>
         </aside>
       </main>
+      <footer
+        id="attribution-footer"
+        style="
+          padding: 4px 12px;
+          background: var(--panel);
+          border-top: 1px solid var(--border);
+          color: var(--muted);
+          font-size: 11px;
+          display: flex;
+          justify-content: space-between;
+        "
+      >
+        <span id="source-attrib">Source: Mock</span>
+        <span>UTC timestamps · Pure-TS core</span>
+      </footer>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>

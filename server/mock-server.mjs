@@ -67,6 +67,12 @@ const server = http.createServer((req, res) => {
   }
 
   const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+  if (req.method === 'GET' && url.pathname === '/td/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, keyConfigured: false }));
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/history') {
     const symbol = url.searchParams.get('symbol') || 'BTC-USD';
     const now = Date.now();
